@@ -1,102 +1,117 @@
-import argparse
 import base64
 import os
 import platform
+import tempfile
 import uuid
-from base64 import urlsafe_b64encode, urlsafe_b64decode
-from cryptography.hazmat.backends import default_backend
+
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
+try:
+    import win32crypt  # Windows only, part of pywin32
+except ImportError:
+    win32crypt = None
+
+
+DPAPI_PREFIX = 'dpapi:'
+FERNET_PREFIX = 'fernet:'
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
 
 
 class EncryptionManager:
-    def __init__(self, salt=None):
-        self.backend = default_backend()
-        self.salt = salt
-        if not self.salt:
-            self.salt = EncryptionManager.generate_salt()
+    """
+    Encrypts secrets before they are written to disk.
+
+    On Windows this uses DPAPI, so only the same Windows user can decrypt them.
+    Elsewhere it uses a random key in a file that only the current user can read.
+    Encrypted values start with a prefix naming the method used.
+    """
+
+    def __init__(self, key_path):
+        self.key_path = key_path
 
 
     @staticmethod
-    def generate_salt(length=16):
-        return urlsafe_b64encode(os.urandom(length)).decode('utf-8')
-
-
-    def get_salt(self):
-        return self.salt
+    def is_encrypted(value):
+        return isinstance(value, str) and value.startswith((DPAPI_PREFIX, FERNET_PREFIX))
 
 
     def encrypt(self, plaintext):
-        machine_identifier = self._get_machine_identifier()
-        key = self._derive_key(machine_identifier)
-        iv = os.urandom(16)
-        cipher = Cipher(algorithms.AES(key), modes.CFB(iv), backend=self.backend)
-        encryptor = cipher.encryptor()
-        ciphertext = encryptor.update(plaintext.encode()) + encryptor.finalize()
-        encrypted_data = iv + ciphertext
-        encoded_encryption = base64.b64encode(encrypted_data).decode('utf-8')
-        return encoded_encryption
+        data = plaintext.encode('utf-8')
+        if win32crypt:
+            blob = win32crypt.CryptProtectData(data, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN)
+            return DPAPI_PREFIX + base64.b64encode(blob).decode('ascii')
+        return FERNET_PREFIX + Fernet(self._load_or_create_key()).encrypt(data).decode('ascii')
 
 
-    def decrypt(self, encoded_encryption):
-        machine_identifier = self._get_machine_identifier()
-        key = self._derive_key(machine_identifier)
-        encrypted_data = base64.b64decode(encoded_encryption)
-        iv = encrypted_data[:16]
-        ciphertext = encrypted_data[16:]
-        cipher = Cipher(algorithms.AES(key), modes.CFB(iv), backend=self.backend)
-        decryptor = cipher.decryptor()
-        plaintext = decryptor.update(ciphertext) + decryptor.finalize()
-        return plaintext.decode('utf-8')
+    def decrypt(self, value):
+        if value.startswith(DPAPI_PREFIX):
+            if not win32crypt:
+                raise RuntimeError("This value can only be decrypted on Windows.")
+            blob = base64.b64decode(value[len(DPAPI_PREFIX):])
+            return win32crypt.CryptUnprotectData(blob, None, None, None, CRYPTPROTECT_UI_FORBIDDEN)[1].decode('utf-8')
+        if value.startswith(FERNET_PREFIX):
+            key = self._read_key()
+            if not key:
+                raise RuntimeError(f"The key file is missing or damaged: {self.key_path}")
+            return Fernet(key).decrypt(value[len(FERNET_PREFIX):].encode('ascii')).decode('utf-8')
+        raise ValueError("Value is not encrypted.")
 
 
-    def _get_machine_identifier(self):
-        mac_address = ':'.join(['{:02x}'.format((uuid.getnode() >> i) & 0xff) for i in range(0, 2*6, 8)][::-1])
-        hostname = platform.node()
-        machine_identifier = f"{mac_address}-{hostname}"
-        return machine_identifier
+    def _read_key(self):
+        """Returns None if the key file is missing or doesn't hold a valid key."""
+        try:
+            with open(self.key_path, 'rb') as f:
+                key = f.read()
+            Fernet(key)
+            return key
+        except (FileNotFoundError, ValueError):
+            return None
 
 
-    def _derive_key(self, machine_identifier):
-        # Ensure salt is a string for padding
-        salt_str = self.salt.decode('utf-8') if isinstance(self.salt, bytes) else self.salt
-        
-        # Add padding if necessary
-        missing_padding = len(salt_str) % 4
-        if missing_padding:
-            salt_str += '=' * (4 - missing_padding)
-        
-        salt = urlsafe_b64decode(salt_str)
-        kdf = PBKDF2HMAC(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=salt,
-            iterations=100000,
-            backend=self.backend
-        )
-        key = kdf.derive(machine_identifier.encode())
-        return key
+    def _load_or_create_key(self):
+        key = self._read_key()
+        if key:
+            return key
+
+        # Write the whole key before giving it its final name, so that an interruption or
+        # another process can't end up with a partial one. mkstemp makes the file private.
+        fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(self.key_path), suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(Fernet.generate_key())
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(self.key_path):
+                os.replace(temp_path, self.key_path)  # Damaged, so nothing can be decrypted with it
+            else:
+                try:
+                    os.link(temp_path, self.key_path)  # Fails if another process just made one
+                except FileExistsError:
+                    pass
+                except OSError:
+                    os.replace(temp_path, self.key_path)  # File system without hard links
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        return self._read_key()
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Encrypt or Decrypt Config Data")
-    parser.add_argument("mode", choices=["encrypt", "decrypt"], help="Mode: 'encrypt' to encrypt data, 'decrypt' to decrypt data")
-    parser.add_argument("data", help="The data to encrypt or decrypt")
-    parser.add_argument("--salt", required=True, help="Salt value for encryption and decryption")
+def decrypt_legacy(encoded_encryption, salt):
+    """Decrypt a value written by the original (2024) config format."""
+    from cryptography.hazmat.decrepit.ciphers.modes import CFB
 
-    args = parser.parse_args()
+    # The original code only used the last two bytes of the MAC address.
+    node = uuid.getnode()
+    mac_suffix = f"{(node >> 8) & 0xff:02x}:{node & 0xff:02x}"
+    machine_identifier = f"{mac_suffix}-{platform.node()}"
 
-    salt = args.salt.encode('utf-8')
-    encryption_manager = EncryptionManager(salt=salt)
+    salt += '=' * (-len(salt) % 4)
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=base64.urlsafe_b64decode(salt), iterations=100000)
+    key = kdf.derive(machine_identifier.encode())
 
-    if args.mode == "encrypt":
-        encrypted_data = encryption_manager.encrypt(args.data)
-        print(f"Encrypted and Base64-encoded data: {encrypted_data}")
-    elif args.mode == "decrypt":
-        decrypted_data = encryption_manager.decrypt(args.data)
-        print(f"Decrypted data: {decrypted_data}")
-
-
-if __name__ == "__main__":
-    main()
+    encrypted_data = base64.b64decode(encoded_encryption)
+    decryptor = Cipher(algorithms.AES(key), CFB(encrypted_data[:16])).decryptor()
+    return (decryptor.update(encrypted_data[16:]) + decryptor.finalize()).decode('utf-8')
