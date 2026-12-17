@@ -159,7 +159,15 @@ After completing this initial configuration, *Steam Beautifier* will save your s
    Downloads high-quality cover art (600x900) for games without default vertical images, giving your library a polished, consistent look. Supports both Steam's API and SteamGridDB for a broader range of cover art options.
 
 3. **Cross-Device Artwork Syncing**  
-   Syncs custom cover art across all your devices running *Steam Beautifier*. Configure Dropbox integration to ensure any custom artwork you set on one device is automatically updated on others.
+   Syncs custom cover art across all your devices running *Steam Beautifier*. Configure Dropbox or Nextcloud integration to ensure any custom artwork you set on one device is automatically updated on others.
+   - The latest choice wins on every device, also if you go back to an earlier image. If you copy an old version of the `grid` folder back, its images count as your new choice.
+   - An image that you remove on one device is removed everywhere.
+   - The first time a device syncs, artwork that is already in the cloud replaces the local version. Generic art from SteamGridDB never replaces your own images.
+   - Before the app replaces or removes one of your images, it keeps a copy in the `replaced_artwork` folder. It is in `%APPDATA%\Steam Beautifier` on Windows and `~/.config/SteamBeautifier` on Linux. You can delete copies that you don't need.
+   - If Steam is reinstalled, all images are downloaded again.
+   - Use the same version of the app on all devices. Older ones bring removed images back.
+   - All rules are in [docs/sync-rules.md](docs/sync-rules.md).
+   - If several non-Steam games have the same name, only the artwork of one of them is synced.
 
 With these features, *Steam Beautifier* helps you create a visually appealing, organized Steam library that reflects your personal style and preferences across devices.
 
