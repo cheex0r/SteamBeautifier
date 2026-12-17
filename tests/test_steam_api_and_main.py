@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import re
 import stat
@@ -17,7 +18,10 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 's
 
 import main
 from api_proxies import steam_api_proxy
-from cloud.dropbox_manager import DropboxManager
+from cloud.choice import Choice
+from cloud.device_state import DeviceState
+from filemanagers.device_state_file_manager import DeviceStateFileManager
+from filemanagers.file_manager_base import FileManagerBase
 from steam import steam_remove_whats_new
 from steam.steam_id import SteamId
 
@@ -99,78 +103,126 @@ class TestWhatsNew(unittest.TestCase):
 
 
 class TestSyncSelection(unittest.TestCase):
-    DROPBOX = {'dropbox_sync': True, 'dropbox_app_key': 'k', 'dropbox_app_secret': 's', 'dropbox_refresh_token': 't'}
+    DROPBOX = {'dropbox_app_key': 'k', 'dropbox_app_secret': 's', 'dropbox_refresh_token': 't'}
+
     NEXTCLOUD = {'nextcloud_url': 'https://h', 'nextcloud_user': 'u', 'nextcloud_password': 'p'}
     ART = {'download-images': True, 'steam_api_key': 'k', 'steamgriddb_api_key': 'k'}
 
-    def run_task(self, errors={}, art_error=None, **config):
+    def run_task(self, art_error=None, changes=lambda manager: None, errors_in=(), **config):
         """
-        Runs everything with fake sync managers. Returns True if it was reported as successful.
+        Runs everything with a fake sync manager. Returns True if it was reported as successful.
 
         Args:
-            errors: {method of a sync manager: exception}
+            changes: Changes the fake before it is used.
+            errors_in: Names of the steps in which some files fail.
         """
         config = {'dropbox_sync': False, 'download-images': False, **config}
         self.progress = MagicMock(tasks=[])
-        methods = {f'{name}.side_effect': error for name, error in errors.items()}
-        with patch.object(main, 'SteamGridSyncManager', return_value=MagicMock(**methods)) as self.nextcloud, \
-             patch.object(main, 'DropboxManager', return_value=MagicMock(**methods)) as self.dropbox, \
-             patch.object(main, 'DropboxManifestFileManager'), \
+
+        def make_manager(clouds, games, state, backup_folder):
+            self.manager = manager = MagicMock(had_errors=False, failed_artwork=set(), backups=[], unavailable=[],
+                                               catalogs=[MagicMock(cloud=cloud) for cloud in clouds])
+            self.clouds = [cloud.NAME for cloud in clouds]
+            for step in ('pull', 'push'):
+                getattr(manager, step).side_effect = lambda *args, step=step, **kwargs: setattr(manager, 'had_errors', step in errors_in)
+            manager.get_known_artwork.return_value = set()
+            manager.mark_unavailable.side_effect = manager.unavailable.append
+            changes(manager)
+            return manager
+
+        with patch.object(main, 'SteamGridSyncManager', side_effect=make_manager), \
+             patch.object(main, 'DeviceStateFileManager', return_value=MagicMock(**{'load.return_value': {}})), \
              patch.object(main, 'get_grid_path', return_value='x'), patch.object(main, 'parse_shortcuts_vdf', return_value={}), \
              patch.object(main, 'download_missing_images', side_effect=art_error) as self.download_art:
             return main._run_task_for_user(config, 'x', STEAM_ID, self.progress)
 
     def test_only_clouds_that_are_switched_on_are_used(self):
-        for config, expected in (({**self.NEXTCLOUD, 'nextcloud_sync': True}, (True, False)),
-                                 ({**self.NEXTCLOUD, 'nextcloud_sync': False}, (False, False)),
-                                 (self.NEXTCLOUD, (True, False)),  # Configs saved before the checkbox existed
-                                 ({**self.NEXTCLOUD, **self.DROPBOX}, (True, True))):
+        for config, expected in (({**self.NEXTCLOUD, 'nextcloud_sync': True}, ['Nextcloud']),
+                                 ({**self.NEXTCLOUD, 'nextcloud_sync': False}, []),
+                                 (self.NEXTCLOUD, ['Nextcloud']),  # Configs saved before the checkbox existed
+                                 ({**self.NEXTCLOUD, 'dropbox_sync': True, **self.DROPBOX}, ['Nextcloud', 'Dropbox'])):
             self.assertTrue(self.run_task(**config))
-            self.assertEqual((self.nextcloud.called, self.dropbox.called), expected)
+            self.assertEqual(self.clouds, expected)
+            # Without a cloud, the sync still notes whether Steam is reinstalled
+            self.manager.pull.assert_called_once()
+            self.manager.push.assert_called_once()
 
-    def test_everything_is_synced(self):
-        self.assertTrue(self.run_task(**self.NEXTCLOUD, **self.DROPBOX, **self.ART))
-        for manager, methods in ((self.nextcloud, ('download_steam_games_grid', 'download_non_steam_games_grid', 'upload_directory')),
-                                 (self.dropbox, ('download_newer_files', 'upload_newer_files', 'upload_manifest'))):
-            for method in methods:
-                getattr(manager.return_value, method).assert_called_once()
-        self.download_art.assert_called_once()
+    def test_failed_files_are_reported(self):
+        for config in (self.NEXTCLOUD, {}):
+            for step in ('pull', 'push'):
+                self.assertFalse(self.run_task(errors_in=(step,), **config))
 
-    def test_failed_download_is_reported_and_nothing_is_uploaded(self):
-        self.assertFalse(self.run_task({'download_newer_files': OSError('disk full')}, **self.NEXTCLOUD, **self.DROPBOX, **self.ART))
-        self.dropbox.return_value.upload_newer_files.assert_not_called()
+    def test_unavailable_cloud_is_reported_and_skips_missing_art(self):
+        changes = lambda manager: manager.unavailable.append('Dropbox')
+        self.assertFalse(self.run_task(changes=changes, **self.NEXTCLOUD, **self.ART))
         self.download_art.assert_not_called()
-        self.nextcloud.return_value.upload_directory.assert_called_once()
-
-    def test_failed_upload_is_reported(self):
-        self.assertFalse(self.run_task({'upload_directory': OSError('offline')}, **self.NEXTCLOUD))
+        self.manager.push.assert_called_once()
 
     def test_incomplete_dropbox_settings(self):
         self.assertFalse(self.run_task(dropbox_sync=True, **self.NEXTCLOUD))
-        self.nextcloud.return_value.upload_directory.assert_called_once()
+        self.assertEqual((self.clouds, self.manager.unavailable), (['Nextcloud'], ['Dropbox']))
+
+    def test_known_and_failed_artwork_is_not_filled_with_generic_art(self):
+        def changes(manager):
+            manager.failed_artwork = {('10p', 'image'), ('20_hero', 'image')}
+            # The logo position doesn't stand for the image
+            manager.get_known_artwork.return_value = {('40p', 'image'), ('40', 'json')}
+
+        self.run_task(changes=changes, **self.NEXTCLOUD, **self.ART)
+        self.assertEqual(self.download_art.call_args.kwargs['skip_appids'], {'10', '20'})
+        self.assertEqual(self.download_art.call_args.kwargs['skip_images'], {'40p'})
+
+    def test_copies_are_announced(self):
+        self.run_task(changes=lambda manager: manager.backups.append(os.path.join('my copies', '10p.png')), **self.NEXTCLOUD)
+        self.assertEqual(str(self.progress.console.print.call_args_list).count('my copies'), 1)
+
+    def test_unreadable_shortcuts_stop_the_sync(self):
+        """Without them, the app would forget what it knows about their artwork."""
+        with patch.object(main, 'parse_shortcuts_vdf', side_effect=SyntaxError('cut off')), \
+             patch.object(main, 'SteamGridSyncManager') as manager:
+            self.assertFalse(main._run_task_for_user({}, 'x', STEAM_ID, MagicMock(tasks=[])))
+        manager.assert_not_called()
 
     def test_problems_with_missing_art_do_not_stop_the_upload(self):
         for error in (OSError('disk full'), ValueError('url?key=fake-key'), steam_api_proxy.SteamApiError('rejected')):
             self.assertFalse(self.run_task(art_error=error, **self.NEXTCLOUD, **self.ART))
-            self.nextcloud.return_value.upload_directory.assert_called_once()
+            self.manager.push.assert_called_once()
             self.assertNotIn('fake-key', str(self.progress.mock_calls))
 
 
-class TestDropboxProgress(unittest.TestCase):
-    def test_remaining_time_is_shown(self):
-        """It is shown after five files."""
-        files = {f'{number}p.png': 'hash' for number in range(10, 20)}
-        response = MagicMock(status_code=200, **{'json.return_value': {'access_token': 't'}})
-        with tempfile.TemporaryDirectory() as folder, patch.object(requests, 'post', return_value=response) as post, \
-             patch('cloud.dropbox_manager.dropbox.Dropbox'), contextlib.redirect_stdout(io.StringIO()), \
-             patch.object(DropboxManager, '_download_manifest', return_value={f'/1/grid/{name}': {'timestamp': 0} for name in files}), \
-             patch.object(DropboxManager, '_get_all_file_hashes_in_dropbox_folder', side_effect=[files, {}]), \
-             patch.object(DropboxManager, '_download_file_from_dropbox', return_value=b'image'):
-            progress = MagicMock()
-            DropboxManager('k', 's', 'r', STEAM_ID, {}).download_newer_files(folder, {}, progress=progress, task_id=1)
-            self.assertEqual(sorted(os.listdir(folder)), sorted(files))
-        self.assertIn('remaining', str(progress.mock_calls))
-        self.assertIsNotNone(post.call_args.kwargs['timeout'])
+class TestDeviceStateFile(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        for target in (patch.object(FileManagerBase, '_get_file_path', lambda manager: os.path.join(self.folder, manager.filename)),
+                       patch('sys.stdout', io.StringIO())):
+            target.start()
+            self.addCleanup(target.stop)
+        self.manager = DeviceStateFileManager(STEAM_ID)
+
+    def test_is_saved_and_loaded(self):
+        state = DeviceState(self.manager)
+        state.folder = 'folder'
+        state.set(('10p', 'image'), Choice(5, 'x'), [1, 2], seen=7)
+        state.set(('10', 'json'), Choice(6.001, 'y', is_removed=True), None, seen=7)
+        state.save()
+        loaded = DeviceState(self.manager)
+        self.assertEqual((loaded.folder, loaded.entries), (state.folder, state.entries))
+        self.assertEqual(loaded.get(('10', 'json')), Choice(6.001, 'y', is_removed=True))
+
+    def test_unreadable_file_is_not_replaced(self):
+        """The app would forget everything otherwise."""
+        with open(os.path.join(self.folder, 'artwork_1.json'), 'w') as f:
+            f.write('{"cut off')
+        with self.assertRaisesRegex(OSError, 'artwork_1.json'):
+            DeviceState(self.manager)
+
+    def test_list_of_older_versions_is_found(self):
+        manifest = {'/1/grid/10p.png': {'hash': 'x', 'timestamp': 5}}
+        with open(os.path.join(self.folder, 'dropbox_1.json'), 'w') as f:
+            json.dump(manifest, f)
+        self.assertEqual(DeviceState(self.manager).legacy_manifest, manifest)
 
 
 class TestMain(unittest.TestCase):
