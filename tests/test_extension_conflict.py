@@ -23,7 +23,7 @@ class TestSteamGridSyncConflict(unittest.TestCase):
         script_dir = os.path.dirname(os.path.abspath(__file__))
         sync_manager_path = os.path.join(script_dir, '..', 'src', 'cloud', 'steam_grid_sync_manager.py')
         
-        with open(sync_manager_path, 'r') as f:
+        with open(sync_manager_path, 'r', encoding='utf-8') as f:
             content = f.read()
         
         # Check for max_workers parameter

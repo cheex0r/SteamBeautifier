@@ -1,8 +1,11 @@
+import io
 import os
 import urllib.parse
 import requests
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
+
+from api_proxies.constants import REQUEST_TIMEOUT
 
 
 class NextcloudApiProxy:
@@ -45,12 +48,12 @@ class NextcloudApiProxy:
             folder_url = self._get_remote_url(current_path)
             
             # Check if the collection exists
-            response = self.session.request('PROPFIND', folder_url, headers={'Depth': '0'})
+            response = self.session.request('PROPFIND', folder_url, headers={'Depth': '0'}, timeout=REQUEST_TIMEOUT)
 
             # 404 means it doesn't exist, so we need to create it.
             if response.status_code == 404:
                 print(f"Folder '{current_path}' does not exist. Creating it...")
-                mkcol_response = self.session.request('MKCOL', folder_url)
+                mkcol_response = self.session.request('MKCOL', folder_url, timeout=REQUEST_TIMEOUT)
                 
                 # 201 Created is success.
                 # 405 Method Not Allowed often means it was created by another process
@@ -82,7 +85,7 @@ class NextcloudApiProxy:
         """
         headers = {'Depth': '0'}
         remote_url = self._get_remote_url(remote_file)
-        response = self.session.request('PROPFIND', remote_url, headers=headers)
+        response = self.session.request('PROPFIND', remote_url, headers=headers, timeout=REQUEST_TIMEOUT)
         if response.status_code in [200, 207]:
             try:
                 root = ET.fromstring(response.content)
@@ -101,6 +104,15 @@ class NextcloudApiProxy:
             return None
 
 
+    @staticmethod
+    def _is_safe_filename(filename):
+        """
+        The server chooses these names and they are used as local file names, so reject
+        anything that could point outside the local folder (on any OS).
+        """
+        return filename not in ('.', '..') and not any(c in filename for c in '/\\:\0')
+
+
     def list_remote_files(self, remote_folder):
         """
         Lists the files in the remote folder by performing a PROPFIND with Depth 1.
@@ -108,7 +120,7 @@ class NextcloudApiProxy:
         """
         folder_url = self._get_remote_url(remote_folder)
         headers = {'Depth': '1'}
-        response = self.session.request('PROPFIND', folder_url, headers=headers)
+        response = self.session.request('PROPFIND', folder_url, headers=headers, timeout=REQUEST_TIMEOUT)
         files = {}
         if response.status_code not in [200, 207]:
             if response.status_code == 404:
@@ -134,6 +146,9 @@ class NextcloudApiProxy:
                 # Skip the folder itself (empty filename)
                 if not filename:
                     continue
+                if not self._is_safe_filename(filename):
+                    print(f"Skipping remote file with an unsafe name: {filename!r}")
+                    continue
                 mod_elem = response_elem.find('.//d:getlastmodified', ns)
                 if mod_elem is not None and mod_elem.text:
                     remote_dt = parsedate_to_datetime(mod_elem.text)
@@ -157,7 +172,9 @@ class NextcloudApiProxy:
         remote_url = self._get_remote_url(remote_file)
         
         try:
-            response = self.session.put(remote_url, data=file_contents)
+            # Sent as a stream so the timeout applies to each chunk. With plain bytes it would
+            # limit the whole upload, and large images on slow connections would fail.
+            response = self.session.put(remote_url, data=io.BytesIO(file_contents), timeout=REQUEST_TIMEOUT)
             # if response.status_code in [200, 201, 204]:
             #     print(f"Uploaded successfully to {remote_url}")
             if response.status_code not in [200, 201, 204]:
@@ -176,7 +193,7 @@ class NextcloudApiProxy:
         """
         remote_url = self._get_remote_url(remote_file)
         try:
-            response = self.session.get(remote_url)
+            response = self.session.get(remote_url, timeout=REQUEST_TIMEOUT)
             if response.status_code == 200:
                 return response.content
             elif response.status_code == 404:
@@ -197,7 +214,7 @@ class NextcloudApiProxy:
         """
         remote_url = self._get_remote_url(remote_file)
         try:
-            response = self.session.delete(remote_url)
+            response = self.session.delete(remote_url, timeout=REQUEST_TIMEOUT)
             if response.status_code in [200, 204]:
                 # print(f"Deleted {remote_file}")
                 pass

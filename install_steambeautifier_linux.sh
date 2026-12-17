@@ -1,27 +1,54 @@
 #!/usr/bin/env bash
+set -e
+
+# Runs as the current user: the app doesn't need root, and reads this user's configuration
+if [ "$EUID" -eq 0 ]; then
+    echo "Please run this script as your normal user, without sudo."
+    exit 1
+fi
+
+# Check this here too: the service would only report it in its log
+if command -v python3 > /dev/null && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "Steam Beautifier needs Python 3.11 or newer, but found: $(python3 --version 2>&1)"
+    exit 1
+fi
 
 # Get the current directory
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 START_SCRIPT_PATH="$SCRIPT_DIR/start_steambeautifier_linux.sh"
+OLD_SERVICE_PATH="/etc/systemd/system/steambeautifier.service"
+SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
-# Create systemd service unit file
-cat <<EOF | sudo tee /etc/systemd/system/steambeautifier.service >/dev/null
+# Earlier versions installed a service that ran as root. Remove it.
+if [ -f "$OLD_SERVICE_PATH" ]; then
+    echo "Removing the old system-wide service (needs sudo)"
+    sudo systemctl disable --now steambeautifier.service || true
+    sudo rm -f "$OLD_SERVICE_PATH"
+    sudo systemctl daemon-reload
+fi
+
+# Create systemd user service unit file
+# KillMode=process keeps Steam running after the script that launched it finishes
+mkdir -p "$SERVICE_DIR"
+cat > "$SERVICE_DIR/steambeautifier.service" <<EOF
 [Unit]
 Description=Steam Beautifier
-After=network.target
+After=graphical-session.target
 
 [Service]
-Type=forking
-ExecStart=$START_SCRIPT_PATH
+Type=oneshot
+WorkingDirectory=$SCRIPT_DIR
+ExecStart=/usr/bin/env bash "$START_SCRIPT_PATH"
+KillMode=process
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical-session.target
 EOF
 
 # Enable and start the service
-sudo systemctl enable steambeautifier.service
-sudo systemctl start steambeautifier.service
+systemctl --user daemon-reload
+systemctl --user enable steambeautifier.service
+systemctl --user start --no-block steambeautifier.service
 
-# Verify status
-sudo systemctl status steambeautifier.service
+echo "Installed. To see its output: journalctl --user -u steambeautifier.service"

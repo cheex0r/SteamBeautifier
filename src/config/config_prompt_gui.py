@@ -34,6 +34,7 @@ class ConfigPromptGui:
         self.save_button = tk.Button(root, text="Save", command=self._save_config)
         self.save_button.pack(pady=10)  # Use pack for the Save button
 
+        self._update_dropbox_url()
         self._update_visibility()
         self.final_config = None
 
@@ -111,48 +112,26 @@ class ConfigPromptGui:
             return None
 
         config = self.final_config
-        
+        access_code = config.pop('dropbox_access_code', '').strip()
+
+        # Keep the existing Dropbox sign-in unless the app credentials changed
+        refresh_token = self.current_config.get('dropbox_refresh_token')
+        if refresh_token and \
+           config.get('dropbox_app_key') == self.current_config.get('dropbox_app_key') and \
+           config.get('dropbox_app_secret') == self.current_config.get('dropbox_app_secret'):
+            config['dropbox_refresh_token'] = refresh_token
+
         if config.get('dropbox_sync') and \
            config.get('dropbox_app_key') and \
            config.get('dropbox_app_secret') and \
-           config.get('dropbox_access_code'):
+           access_code:
+            try:
+                self._update_dropbox_url()
+                oauth_result = self.dropbox_token_setup.get_authorization_token_with_access_code(self.auth_flow, access_code)
+                config['dropbox_refresh_token'] = oauth_result.refresh_token
+            except Exception as e:
+                print(f"Failed to get DropBox token: {e}")
 
-            # If the user changed credentials, or if we need to refresh token
-            # Note: If reusing existing config, we might already have a refresh token.
-            # But here we only re-run OAuth if user provides a NEW access code mostly.
-            # However, logic below always runs if access code is present.
-            # Ideally we only run if access code changed or refresh token missing.
-            
-            access_code = config['dropbox_access_code']
-            if access_code and access_code != self.current_config.get('dropbox_access_code'):
-                 # Only exchange if it looks like a new code or we are forced
-                 # Actually, the logic usually consumes the access code to get refresh token
-                 # and then discards access code from final config.
-                 pass
-
-            # Existing logic:
-            config.pop('dropbox_access_code', None)
-            
-            # If we already have a refresh token and credentials didn't change, we might keep it
-            # But the current logic seems to rely on access code to get refresh token.
-            # If user edits config, they might want to keep existing refresh token.
-            
-            if 'dropbox_refresh_token' in self.current_config and \
-               config['dropbox_app_key'] == self.current_config.get('dropbox_app_key') and \
-               config['dropbox_app_secret'] == self.current_config.get('dropbox_app_secret') and \
-               not access_code:
-                # Keep existing token if not trying to get new one
-                config['dropbox_refresh_token'] = self.current_config['dropbox_refresh_token']
-            elif access_code:
-                # Try to exchange
-                try:
-                    # ensure setup is ready
-                    self._update_dropbox_url() 
-                    oauth_result = self.dropbox_token_setup.get_authorization_token_with_access_code(self.auth_flow, access_code)
-                    config['dropbox_refresh_token'] = oauth_result.refresh_token
-                except Exception as e:
-                    print(f"Failed to get DropBox token: {e}")
-            
         return config
 
 
@@ -168,20 +147,9 @@ class ConfigPromptGui:
                 self.dropbox_token_setup = DropboxTokenSetup(app_key, app_secret)
             auth_flow, url = self.dropbox_token_setup.start_authorization_flow()
             self.auth_flow = auth_flow
-            self.schema['dropbox_access_code']['url'] = url
 
-            # Update the URL link
-            if 'dropbox_access_code' in self.links:
-                link_widget = self.links['dropbox_access_code']
-                link_widget.config(text=self.schema['dropbox_access_code']['link_text'], fg="blue", cursor="hand2")
-                link_widget.bind("<Button-1>", lambda e: webbrowser.open_new(url))
-            else:
-                # If the link isn't already created, create it now
-                if 'dropbox_access_code' in self.entries:
-                    row = self.entries['dropbox_access_code'].grid_info()["row"]
-                    # Check if secret (it is in updated schema) -> col 3, else 2
-                    col = 3 if self.schema['dropbox_access_code'].get('secret') else 2
-                    self._create_link(self.root, 'dropbox_access_code', self.schema['dropbox_access_code']['link_text'], url, row, col)
+            # Point the access code link at the sign-in page for these credentials
+            self.links['dropbox_access_code'].bind("<Button-1>", lambda e: webbrowser.open_new(url))
 
 
     def _create_link(self, root, key, text, url, row, column):

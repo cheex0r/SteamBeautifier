@@ -1,11 +1,12 @@
 import json
 import os
+import tempfile
 
-from config.encryption_manager import EncryptionManager
+from config.encryption_manager import EncryptionManager, decrypt_legacy
 
 
 class FileManagerBase:
-    def __init__(self, filename, encryption_fields=[]):
+    def __init__(self, filename, encryption_fields=()):
         self.filename = filename
         self.encryption_fields = encryption_fields
 
@@ -19,41 +20,84 @@ class FileManagerBase:
 
 
     def save_file(self, data):
-        with open(self._get_file_path(), 'w') as file:
-            json.dump(data, file, indent=4)
+        """Write data to disk, encrypting the secret fields. Returns data unchanged."""
+        data_out = dict(data)
+        for field in self.encryption_fields:
+            if data_out.get(field):
+                data_out[field] = self._encryption_manager().encrypt(data_out[field])
+        self._write_json(data_out)
         return data
-        
+
 
     def load_file(self):
         file_path = self._get_file_path()
-        if os.path.exists(file_path):
-            try:
-                with open(file_path, 'r') as f:
-                    data = json.load(f)
-            except json.JSONDecodeError as e:
-                print(f"Error decoding JSON from file: {e}")
-                return None
-            except IOError as e:
-                print(f"Error reading file: {e}")
-                return None
-            if data is None:
-                print("No data loaded; returning None.")
-                return None
-            salt = data.get('encryption_salt', None)
-            # Decrypt all encrypted fields
-            if salt:
-                encrypted_fields = data.get('_encrypted_fields', [])
-                for field in encrypted_fields:
-                    if field in data:
-                        try:
-                            data[field] = self._decrypt(data[field], salt)
-                        except Exception as e:
-                            print(f"Error decrypting field {field}: {e}")
-                            data[field] = None  # or handle decryption error as needed
-            return data
-        else:
+        if not os.path.exists(file_path):
             print(f"File not found: {file_path}")
             return None
+        try:
+            with open(file_path, 'r') as f:
+                data = json.load(f)
+        except json.JSONDecodeError as e:
+            print(f"Error decoding JSON from file: {e}")
+            return None
+        except IOError as e:
+            print(f"Error reading file: {e}")
+            return None
+        if data is None:
+            print("No data loaded; returning None.")
+            return None
+        if self.encryption_fields:
+            self._decrypt_fields(data)
+        return data
+
+
+    def _decrypt_fields(self, data):
+        """Decrypt secrets in place, and re-save files that still hold them in an older format."""
+        legacy_salt = data.pop('encryption_salt', None)
+        legacy_fields = data.pop('_encrypted_fields', [])
+        needs_upgrade = False
+        failed = False
+
+        for field in self.encryption_fields:
+            value = data.get(field)
+            if not value:
+                continue
+            try:
+                if EncryptionManager.is_encrypted(value):
+                    data[field] = self._encryption_manager().decrypt(value)
+                else:
+                    needs_upgrade = True
+                    if legacy_salt and field in legacy_fields:
+                        data[field] = decrypt_legacy(value, legacy_salt)
+            except Exception as e:
+                print(f"Could not decrypt '{field}' ({type(e).__name__}). Please enter it again in the configuration.")
+                data[field] = None
+                failed = True
+
+        # Don't re-save after a failure: that would erase the value we couldn't read.
+        if needs_upgrade and not failed:
+            try:
+                self.save_file(data)
+            except Exception as e:
+                print(f"Could not encrypt the saved configuration: {e}")
+
+
+    def _write_json(self, data):
+        """Replace the file in one step, so a crash can't leave it half written."""
+        file_path = os.path.realpath(self._get_file_path())
+        # mkstemp creates the file readable by the current user only
+        fd, temp_path = tempfile.mkstemp(dir=os.path.dirname(file_path), suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w') as file:
+                json.dump(data, file, indent=4)
+            os.replace(temp_path, file_path)
+        except BaseException:
+            os.remove(temp_path)
+            raise
+
+
+    def _encryption_manager(self):
+        return EncryptionManager(os.path.join(os.path.dirname(self._get_file_path()), 'secret.key'))
 
 
     def _get_file_path(self):
@@ -65,29 +109,3 @@ class FileManagerBase:
             base_path = os.path.join(base_path, 'SteamBeautifier')
         os.makedirs(base_path, exist_ok=True)
         return os.path.join(base_path, self.filename)
-
-
-    def _save_preferences(self, data):
-        if data.get('encryption_salt') is None and len(self.encryption_fields) > 0:
-            data['encryption_salt'] = EncryptionManager.generate_salt()
-
-        # Encrypt all fields that need to be encrypted
-        data_out = data.copy()
-        for field in self.encryption_fields:
-            if field in data:
-                data_out[field] = self._encrypt(data[field], salt=data['encryption_salt'])
-
-        data_out['_encrypted_fields'] = self.ENCRYPTED_FIELDS  # Store the list of encrypted fields
-        config_path = self._get_config_path()
-        os.makedirs(os.path.dirname(config_path), exist_ok=True)
-        with open(config_path, 'w') as f:
-            json.dump(data_out, f, indent=4)
-        return config_path
-    
-
-    def _encrypt(self, data, salt):
-        return EncryptionManager(salt=salt).encrypt(data)
-
-
-    def _decrypt(self, data, salt):
-        return EncryptionManager(salt=salt).decrypt(data)

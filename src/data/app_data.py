@@ -7,7 +7,8 @@ class AppData:
         if os.name == 'nt':  # Windows
             return os.path.join(os.getenv('APPDATA'), 'Steam Beautifier')
         else:  # Linux and other OS
-            return os.path.join(os.path.dirname(os.path.abspath(__file__)))
+            cache_home = os.getenv('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+            return os.path.join(cache_home, 'SteamBeautifier')
 
     @classmethod        
     def get_file_path(cls, filename):

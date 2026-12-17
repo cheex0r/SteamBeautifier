@@ -9,12 +9,14 @@ import time
 
 from dropbox.files import WriteMode
 from dropbox.exceptions import AuthError
+from api_proxies.constants import REQUEST_TIMEOUT
 from cloud.constants import (
     DROPBOX_GRID_DIRECTORY,
     DROPBOX_GRID_NON_STEAM_DIRECTORY,
     DROPBOX_MANIFEST_PATH,
 )
 from steam.steam_id import SteamId
+from steam.steam_image_downloader import format_time_remaining
 
 
 class DropboxManager:
@@ -125,7 +127,7 @@ class DropboxManager:
             "client_secret": self.app_secret,
         }
 
-        response = requests.post(url, data=data)
+        response = requests.post(url, data=data, timeout=REQUEST_TIMEOUT)
         response_data = response.json()
 
         if response.status_code == 200:

@@ -6,9 +6,6 @@ import os
 # Add src to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
 
-# Mock requests before importing modules that use it
-sys.modules['requests'] = MagicMock()
-
 from cloud.nextcloud_manager import NextcloudManager
 
 class TestNextcloudSyncLogic(unittest.TestCase):

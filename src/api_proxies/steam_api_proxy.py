@@ -1,12 +1,31 @@
 import argparse
 import pprint
 import requests
+from api_proxies.constants import REQUEST_TIMEOUT
 from steam.steam_id import SteamId
 
+class SteamApiError(Exception):
+    """The list of owned games could not be fetched. The message is safe to show to the user."""
+
+
 def get_owned_games(api_key, steam_id: SteamId):
-    url = f"http://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/?key={api_key}&steamid={steam_id.get_steamid64()}&include_appinfo=true"
-    owned_games = requests.get(url)
-    response_data = owned_games.json().get('response', {})
+    url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v0001/"
+    params = {
+        'key': api_key,
+        'steamid': steam_id.get_steamid64(),
+        'include_appinfo': 'true'
+    }
+    try:
+        owned_games = requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
+    except requests.RequestException as e:
+        # Leave out the original exception: its message contains the URL, including the API key
+        raise SteamApiError(f"Could not reach the Steam API ({type(e).__name__}).") from None
+    if owned_games.status_code in (401, 403):
+        raise SteamApiError("Steam rejected the API key. Please check it in the configuration.")
+    try:
+        response_data = owned_games.json().get('response', {})
+    except ValueError:
+        raise SteamApiError(f"Unexpected response from the Steam API (status {owned_games.status_code}).") from None
     if 'games' in response_data:
         return response_data['games']
     else:
@@ -18,8 +37,8 @@ def has_600x900_grid_image(app_id):
     url = f"https://steamcdn-a.akamaihd.net/steam/apps/{app_id}/library_600x900.jpg"
 
     try:
-        # Send a GET request to the Steam API
-        response = requests.get(url)
+        # HEAD checks that the image exists without downloading it
+        response = requests.head(url, allow_redirects=True, timeout=REQUEST_TIMEOUT)
 
         # Check if the request was successful and the app data is available
         if response.status_code == 200:

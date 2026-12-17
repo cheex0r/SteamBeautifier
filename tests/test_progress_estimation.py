@@ -55,10 +55,10 @@ class TestThreadPoolExecutorBatchSize(unittest.TestCase):
         dropbox_manager_path = os.path.join(script_dir, '..', 'src', 'cloud', 'dropbox_manager.py')
         sync_manager_path = os.path.join(script_dir, '..', 'src', 'cloud', 'steam_grid_sync_manager.py')
         
-        with open(dropbox_manager_path, 'r') as f:
+        with open(dropbox_manager_path, 'r', encoding='utf-8') as f:
             dropbox_content = f.read()
         
-        with open(sync_manager_path, 'r') as f:
+        with open(sync_manager_path, 'r', encoding='utf-8') as f:
             sync_content = f.read()
         
         # Check for ThreadPoolExecutor with max_workers=25
@@ -82,7 +82,7 @@ class TestConfigFileManagerDockMode(unittest.TestCase):
         script_dir = os.path.dirname(os.path.abspath(__file__))
         config_manager_path = os.path.join(script_dir, '..', 'src', 'filemanagers', 'config_file_manager.py')
         
-        with open(config_manager_path, 'r') as f:
+        with open(config_manager_path, 'r', encoding='utf-8') as f:
             content = f.read()
         
         # Check that is_steam_deck is imported
