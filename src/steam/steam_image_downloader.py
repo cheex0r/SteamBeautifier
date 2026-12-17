@@ -16,6 +16,7 @@ from steam.steam_directory_finder import (
     get_grid_path
 )
 from steam.steam_id import SteamId
+from steam.steam_image_handler import get_artwork_key
 
 
 CACHE_FILE_NAME = 'games_with_vertical_grids.json'
@@ -35,14 +36,19 @@ def format_time_remaining(seconds):
         return f"{hours}h {minutes}m"
 
 
-def download_missing_images(steam_api_key, steamgriddb_api_key, steam_id: SteamId, skip_if_exists=True, progress=None, task_id=None):
+def download_missing_images(steam_api_key, steamgriddb_api_key, steam_id: SteamId, skip_if_exists=True, progress=None, task_id=None, skip_appids=(), skip_images=()):
+    """
+    Args:
+        skip_appids: Games to leave alone, because their custom artwork still has to be downloaded from the cloud.
+        skip_images: Names of images that must stay missing, such as "123p" or "123_hero".
+    """
     owned_games = get_owned_games(steam_api_key, steam_id)
     steam_path = get_steam_path()
     grid_path = get_grid_path(steam_id)
     steam_grid_path = os.path.join(steam_path, grid_path)
     if not os.path.exists(steam_grid_path):
         os.makedirs(steam_grid_path)
-    existing_grid_images = get_appids_with_custom_images(steam_grid_path)
+    existing_artwork = get_existing_artwork(steam_grid_path) | set(skip_images)
     steam_games_with_vertical_grid_images = get_steam_games_with_vertical_grids()
     
     if progress and task_id:
@@ -64,12 +70,13 @@ def download_missing_images(steam_api_key, steamgriddb_api_key, steam_id: SteamI
                           description=f"[magenta]🎨 Fetching missing art... ~{format_time_remaining(est_remaining)} remaining")
         
         start_time = time.time()
-        download_missing_images_for_game(steamgriddb_api_key,
-                                         appid,
-                                         steam_grid_path,
-                                         existing_grid_images,
-                                         steam_games_with_vertical_grid_images,
-                                         skip_if_exists)
+        if appid not in skip_appids:
+            download_missing_images_for_game(steamgriddb_api_key,
+                                             appid,
+                                             steam_grid_path,
+                                             existing_artwork,
+                                             steam_games_with_vertical_grid_images,
+                                             skip_if_exists)
         elapsed = time.time() - start_time
         
         # Track timing for estimation (skip first 5 to warm up)
@@ -84,15 +91,15 @@ def download_missing_images(steam_api_key, steamgriddb_api_key, steam_id: SteamI
     save_steam_games_with_vertical_grids(steam_games_with_vertical_grid_images)
 
 
-def get_appids_with_custom_images(path):
-    existing_grid_images = set()
+def get_existing_artwork(path):
+    """Returns the names of the images in the folder, without extension, such as "123p" and "123_hero"."""
+    existing_artwork = set()
     with os.scandir(path) as it:
         for entry in it:
-            # Vertical grid filenames end in p
-            if 'p.' in entry.name: 
-                entry_name = entry.name.split('p')[0]
-                existing_grid_images.add(entry_name)
-    return existing_grid_images
+            key = get_artwork_key(entry.name)
+            if key and key[1] == 'image' and entry.is_file() and entry.stat().st_size > 0:
+                existing_artwork.add(key[0])
+    return existing_artwork
 
 
 def get_steam_games_with_vertical_grids():
@@ -105,56 +112,61 @@ def save_steam_games_with_vertical_grids(games):
 
 def download_missing_images_for_game(steamgriddb_api_key,
                                      appid, steam_grid_path,
-                                     existing_grid_images,
+                                     existing_artwork,
                                      steam_games_with_vertical_grid_images,
                                      skip_if_exists=True):
     # TODO: ivestigate why VRX_Player_Steam_Edition causes issues appid: 844880
     if appid == '844880':
         return
     try:
-        if skip_if_exists and appid in existing_grid_images:
+        if skip_if_exists and f'{appid}p' in existing_artwork:
             return
         if appid in steam_games_with_vertical_grid_images or has_600x900_grid_image(appid):
             steam_games_with_vertical_grid_images.add(appid)
             return
         time.sleep(0.1)
         game_id = get_gameid_from_steam_appid(steamgriddb_api_key, appid)
-        get_vertical_image(steamgriddb_api_key, game_id, steam_grid_path, appid)
-        get_horizontal_image(steamgriddb_api_key, game_id, steam_grid_path, appid)
-        get_hero_image(steamgriddb_api_key, game_id, steam_grid_path, appid)
-        get_logo_image(steamgriddb_api_key, game_id, steam_grid_path, appid)
+        if game_id is None:
+            return
+        # Check each image: the user may have set only some of them
+        for name, get_image in ((f'{appid}p', get_vertical_image),
+                                (appid, get_horizontal_image),
+                                (f'{appid}_hero', get_hero_image),
+                                (f'{appid}_logo', get_logo_image)):
+            if not (skip_if_exists and name in existing_artwork):
+                get_image(steamgriddb_api_key, game_id, steam_grid_path, appid, overwrite=not skip_if_exists)
     except Exception as e:
         pass
         # print(f"An exception occurred getting images for Steam AppId {appid}: {e}")
 
 
-def get_logo_image(steamgriddb_api_key, gameid, steam_grid_path, appid):
+def get_logo_image(steamgriddb_api_key, gameid, steam_grid_path, appid, overwrite=True):
     url = get_logo_url_from_gameid(steamgriddb_api_key, gameid)
     filename = str(appid) + "_logo.png"
-    download_image(url, steam_grid_path, filename)
+    download_image(url, steam_grid_path, filename, overwrite)
 
 
-def get_hero_image(steamgriddb_api_key, gameid, steam_grid_path, appid):
+def get_hero_image(steamgriddb_api_key, gameid, steam_grid_path, appid, overwrite=True):
     url = get_hero_url_from_gameid(steamgriddb_api_key, gameid)
     filename = str(appid) + "_hero.png"
-    download_image(url, steam_grid_path, filename)
+    download_image(url, steam_grid_path, filename, overwrite)
 
 
-def get_horizontal_image(steamgriddb_api_key, gameid, steam_grid_path, appid):
+def get_horizontal_image(steamgriddb_api_key, gameid, steam_grid_path, appid, overwrite=True):
     url = get_grid_url_from_gameid(steamgriddb_api_key, gameid, dimensions='920x430,460x215')
     filename = str(appid) + ".png"
-    download_image(url, steam_grid_path, filename)
+    download_image(url, steam_grid_path, filename, overwrite)
 
 
-def get_vertical_image(steamgriddb_api_key, gameid, steam_grid_path, appid):
+def get_vertical_image(steamgriddb_api_key, gameid, steam_grid_path, appid, overwrite=True):
     url = get_grid_url_from_gameid(steamgriddb_api_key, gameid)
     filename = str(appid) + "p.png"
-    download_image(url, steam_grid_path, filename)
+    download_image(url, steam_grid_path, filename, overwrite)
 
 
-def download_image(url, steam_grid_path, image_name):
+def download_image(url, steam_grid_path, image_name, overwrite=True):
     full_filepath = os.path.join(steam_grid_path, image_name)
-    save_image_as_png(url, full_filepath)
+    save_image_as_png(url, full_filepath, overwrite)
 
 
 if __name__ == "__main__":

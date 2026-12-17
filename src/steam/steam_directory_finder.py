@@ -6,28 +6,18 @@ from steam.steam_id import SteamId
 
 def is_steam_deck():
     """Detect if running on Steam Deck hardware."""
-    # Method 1: DMI product name (Jupiter = Deck codename)
-    try:
-        with open("/sys/class/dmi/id/product_name", "r") as f:
-            return "Jupiter" in f.read()
-    except:
-        pass
-    
-    # Method 2: DMI product family
-    try:
-        with open("/sys/class/dmi/id/product_family", "r") as f:
-            return "Jupiter" in f.read() or "Steam Deck" in f.read()
-    except:
-        pass
-    
-    # Method 3: Check for deck-control binary (exists on Deck)
-    try:
-        if os.path.exists("/usr/bin/deck-control"):
+    # Method 1: hardware names reported by the firmware (Jupiter = LCD model, Galileo = OLED model)
+    for field in ("product_name", "product_family"):
+        try:
+            with open(f"/sys/class/dmi/id/{field}", "r") as f:
+                value = f.read()
+        except OSError:
+            continue
+        if any(name in value for name in ("Jupiter", "Galileo", "Steam Deck")):
             return True
-    except:
-        pass
-    
-    return False
+
+    # Method 2: Check for deck-control binary (exists on Deck)
+    return os.path.exists("/usr/bin/deck-control")
 
 
 def find_steam_path_unix():
@@ -100,7 +90,8 @@ def find_steam_path_windows():
         import winreg
         key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam")
         steam_path = winreg.QueryValueEx(key, "InstallPath")[0]
-        return steam_path
+        # It can be on a drive that isn't connected
+        return steam_path if os.path.exists(steam_path) else None
     except Exception as e:
         print("Error accessing Windows Registry:", e)
     
@@ -116,6 +107,8 @@ def get_steam_ids():
         return []
     steam_ids = []
     for user_id in os.listdir(userdata_path):
+        if not user_id.isdigit():
+            continue # Not a user, such as "anonymous" or "desktop.ini"
         steam_ids.append(SteamId(steamid=user_id))
     return steam_ids
 

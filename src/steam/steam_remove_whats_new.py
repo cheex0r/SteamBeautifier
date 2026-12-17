@@ -1,5 +1,7 @@
 import os
+import stat
 
+from filemanagers.atomic_file import replace_when_complete
 from steam.steam_directory_finder import get_steam_path
 
 
@@ -27,29 +29,36 @@ def get_modified_steam_css(data):
     return data[:index_start] + search + new_guts + padding + data[index_end:]
 
 def remove_whats_new():
-    file = os.path.join(get_steam_path(), *paths)
+    """Returns True if the section is hidden."""
+    steam_path = get_steam_path()
+    if not steam_path:
+        print("Steam installation not found.")
+        return False
+    file = os.path.join(steam_path, *paths)
     # print('Modifying %s', file)
     try:
         if not os.path.exists(file):
-            pass
-            # print("File '{}' does not exist.".format(file))
-            exit()
-
-        # Remove the read-only attribute from the file
-        os.chmod(file, os.stat(file).st_mode & ~0o400)  # Windows
-        os.chmod(file, 0o666) # Unix
+            print("Steam stylesheet not found: '{}'. A Steam update may have renamed it.".format(file))
+            return False
 
         with open(file, 'rb') as f:
             data = f.read().decode('utf-8')
-        
+
         modified_data = get_modified_steam_css(data)
 
-        with open(file, 'wb') as f:
-            f.write(modified_data.encode('utf-8'))
-            pass
-            # print("Successfully modified '{}'.".format(file))
+        if modified_data != data:
+            # A read-only file can't be replaced on Windows
+            mode = stat.S_IMODE(os.stat(file).st_mode) | stat.S_IWUSR
+            os.chmod(file, mode)
+            # An incomplete stylesheet would break Steam's window
+            with replace_when_complete(file) as temp_path:
+                with open(temp_path, 'wb') as f:
+                    f.write(modified_data.encode('utf-8'))
+                os.chmod(temp_path, mode)
+        return css_class_name + "{" + new_guts in modified_data
     except Exception as e:
         print(e)
+        return False
 
 if __name__ == "__main__":
     # If the script is executed directly, call the main function

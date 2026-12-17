@@ -47,3 +47,23 @@ class SteamId:
 
     def __str__(self):
         return f"SteamID: {self.steamid}, SteamID64: {self.steamid64}, SteamID3: {self.steamid3}"
+
+
+def parse_steam_ids(setting):
+    """
+    Parse a comma-separated list of SteamID64s.
+
+    Returns:
+        tuple: (list of SteamId, list of the parts that aren't valid)
+    """
+    steam_ids = []
+    invalid = []
+    for part in setting.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        if part.isascii() and part.isdigit() and len(part) == 17 and int(part) > 76561197960265728:
+            steam_ids.append(SteamId(steamid64=part))
+        else:
+            invalid.append(part)
+    return steam_ids, invalid

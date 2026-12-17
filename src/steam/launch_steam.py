@@ -16,6 +16,9 @@ def launch_steam(is_bigpicture=False):
 def launch_steam_windows(is_bigpicture=False):
     # print("Launching Steam on Windows")
     steam_path = get_steam_path()
+    if not steam_path:
+        print("Steam installation not found.")
+        return
     # Determine the path to the Steam executable based on the platform
     if platform.system() == 'Windows':
         steam_exe = 'Steam.exe'
