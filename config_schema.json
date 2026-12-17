@@ -7,7 +7,7 @@
         },
         "start_on_boot": {
             "type": "bool",
-            "description": "Start Steam Beautifier with your computer?",
+            "description": "Start Steam Beautifier with your computer? (Windows only)",
             "default": false
         },
         "steam_id": {
@@ -88,7 +88,8 @@
             "default": "",
             "depends_on": [
                 "dropbox_sync",
-                "dropbox_app_key"
+                "dropbox_app_key",
+                "dropbox_app_secret"
             ],
             "skip_cli": true
         }
@@ -116,8 +117,7 @@
             "description": "Enter the Nextcloud user's password.",
             "default": "",
             "secret": true,
-            "depends_on": "nextcloud_sync",
-            "skip_cli": true
+            "depends_on": "nextcloud_sync"
         }
     }
 }
