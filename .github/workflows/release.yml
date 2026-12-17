@@ -10,7 +10,15 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # The settings window and Windows encryption tests are skipped on Linux
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            requirements: requirements.txt
+          - os: windows-latest
+            requirements: requirements-windows.txt
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -18,15 +26,15 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
-          pip install -r requirements.txt
+          pip install -r ${{ matrix.requirements }}
 
       - name: Run tests
         run: |
-          python3 -m unittest discover -s tests -v
+          python -m unittest discover -s tests -v
 
   build-windows:
     runs-on: windows-latest
@@ -40,7 +48,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Set version
         run: |
@@ -102,7 +110,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Set version
         run: |

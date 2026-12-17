@@ -16,6 +16,7 @@ setup(
     packages=find_packages('src'),  # Search for packages under 'src'
     package_dir={'': 'src'},        # Root directory for packages is 'src'
     include_package_data=True,
+    python_requires='>=3.11',
     install_requires=parse_requirements('requirements.txt'),
     entry_points={
         'console_scripts': [

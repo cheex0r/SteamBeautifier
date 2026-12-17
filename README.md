@@ -67,7 +67,7 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
 
 #### Option 2: Python Installation
 
-If you prefer to install via Python:
+If you prefer to install via Python (3.11 or newer):
 
 1. **Clone or download the repository**:
    ```bash
@@ -90,7 +90,7 @@ If you prefer to install via Python:
 If you want to build the executable yourself, follow these steps:
 
 1.  **Prerequisites**:
-    - Python 3.10+
+    - Python 3.11+
     - [Inno Setup](https://jrsoftware.org/isdl.php) (for creating the installer)
 
 2.  **Setup Environment**:

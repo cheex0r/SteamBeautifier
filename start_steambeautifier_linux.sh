@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# The paths below are relative to this script
+cd "$(dirname "$0")" || exit 1
+
 # Function to detect Linux distribution
 detect_linux_distribution() {
     if [ -f /etc/os-release ]; then
@@ -45,16 +48,31 @@ if ! command -v python3 &> /dev/null; then
     install_python
 fi
 
-# Create a virtual environment if it doesn't already exist
-if [ ! -d "venv" ]; then
-    python3 -m venv venv
+# The pinned dependencies need Python 3.11 or newer
+is_supported_python() {
+    "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2> /dev/null
+}
+
+if ! is_supported_python python3; then
+    echo "Steam Beautifier needs Python 3.11 or newer, but found: $(python3 --version 2>&1)"
+    echo "Install a newer Python, or use the standalone executable from the Releases page."
+    exit 1
+fi
+
+# Create a virtual environment if there isn't one, if it uses a Python that is too old, or if
+# an earlier attempt failed halfway (for example because the python3-venv package was missing)
+if ! is_supported_python venv/bin/python || [ ! -f venv/bin/activate ] || ! venv/bin/python -m pip --version &> /dev/null; then
+    python3 -m venv --clear venv || exit 1
 fi
 
 # Activate the virtual environment
 source venv/bin/activate
 
 # Install dependencies
-pip install -r requirements.txt
+if ! pip install -r requirements.txt; then
+    echo "Could not install the dependencies."
+    exit 1
+fi
 
 python3 src/main.py
 
