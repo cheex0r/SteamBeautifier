@@ -1,12 +1,14 @@
 import argparse
 import requests
 
+from api_proxies.constants import REQUEST_TIMEOUT
+
 def get_gameid_from_steam_appid(api_key, steam_app_id):
     url = f"https://www.steamgriddb.com/api/v2/games/steam/{steam_app_id}"
     headers = {
         "Authorization": f"Bearer {api_key}"
     }
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
     
     if response.status_code == 200:
         data = response.json()  # Parse JSON response
@@ -41,7 +43,7 @@ def get_url_from_data(api_key, url, game_id):
     headers = {
         "Authorization": f"Bearer {api_key}"
     }
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
     
     if response.status_code == 200:
         data = response.json()  # Parse JSON response
