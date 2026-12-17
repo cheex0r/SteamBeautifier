@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import sys
@@ -10,9 +11,11 @@ from PIL import Image
 # Add src to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
 
+import cleanup_duplicates
+from cloud.cloud_file import CloudFile
 from downloader import image_downloader
 from steam import steam_image_downloader
-from steam.steam_id import parse_steam_ids
+from steam.steam_id import SteamId, parse_steam_ids
 
 STEAMID64 = '76561197960265729'
 
@@ -90,6 +93,28 @@ class TestSteamIds(unittest.TestCase):
         steam_ids, invalid = parse_steam_ids(f' {STEAMID64} , gabe, 1,')
         self.assertEqual([steam_id.get_steamid() for steam_id in steam_ids], ['1'])
         self.assertEqual(invalid, ['gabe', '1'])
+
+
+class TestCleanup(unittest.TestCase):
+    def test_uses_the_same_folders_as_the_sync(self):
+        for setting in ('*', STEAMID64):
+            folders = []
+            with patch.object(sys, 'argv', ['cleanup', '--dry-run']), \
+                 patch.object(cleanup_duplicates, 'ConfigFileManager') as config, \
+                 patch.object(cleanup_duplicates, 'get_steam_ids', return_value=[SteamId(steamid=1)]), \
+                 patch.object(cleanup_duplicates, 'NextcloudManager', side_effect=lambda proxy, folder: folders.append(folder)), \
+                 patch.object(cleanup_duplicates, 'cleanup_remote_duplicates'), contextlib.redirect_stdout(io.StringIO()):
+                config.return_value.load_or_create_preferences.return_value = {
+                    'nextcloud_url': 'https://h', 'nextcloud_user': 'u', 'nextcloud_password': 'p', 'steam_id': setting}
+                cleanup_duplicates.main()
+            self.assertEqual(folders, ['SteamBeautifier/1'])
+
+    def test_keeps_the_newest_image_in_the_cloud(self):
+        manager = MagicMock()
+        manager.list_files.return_value = {'10p.png': CloudFile('a', 5), '10p.jpg': CloudFile('b', 9), '20p.png': CloudFile('c', 1)}
+        with contextlib.redirect_stdout(io.StringIO()):
+            cleanup_duplicates.cleanup_remote_duplicates(manager, 'folder')
+        manager.delete.assert_called_once_with('folder/10p.png')
 
 
 if __name__ == '__main__':
