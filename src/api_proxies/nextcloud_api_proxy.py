@@ -1,11 +1,12 @@
 import io
-import os
 import urllib.parse
 import requests
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
+from api_proxies.clock import get_clock_offset
 from api_proxies.constants import REQUEST_TIMEOUT
+from cloud.cloud_file import CloudFile
 
 
 class NextcloudApiProxy:
@@ -19,11 +20,17 @@ class NextcloudApiProxy:
             username (str): The Nextcloud username (or email, if that's your login).
             password (str): The Nextcloud password.
         """
-        self.base_url = base_url.rstrip('/')
+        self.base_url = base_url.strip().rstrip('/')
         self.username = username
         self.auth = (username, password)
         self.session = requests.Session()
         self.session.auth = self.auth
+        self.clock_offset = 0  # Seconds that the clock of the server is ahead
+        self.session.hooks['response'].append(self._check_clock)
+
+
+    def _check_clock(self, response, *args, **kwargs):
+        self.clock_offset = get_clock_offset(response, self.clock_offset)
 
 
     def _get_remote_url(self, remote_path):
@@ -78,32 +85,6 @@ class NextcloudApiProxy:
                 raise Exception(f"Failed to check/create folder '{current_path}': {response.status_code}")
 
 
-    def get_remote_file_modtime(self, remote_file):
-        """
-        Retrieve the last modification time of the remote file using a PROPFIND request.
-        Returns the modification timestamp (seconds since epoch) or None if the file doesn't exist.
-        """
-        headers = {'Depth': '0'}
-        remote_url = self._get_remote_url(remote_file)
-        response = self.session.request('PROPFIND', remote_url, headers=headers, timeout=REQUEST_TIMEOUT)
-        if response.status_code in [200, 207]:
-            try:
-                root = ET.fromstring(response.content)
-                ns = {'d': 'DAV:'}
-                mod_elem = root.find('.//d:getlastmodified', ns)
-                if mod_elem is not None and mod_elem.text:
-                    remote_dt = parsedate_to_datetime(mod_elem.text)
-                    return remote_dt.timestamp()
-            except Exception as e:
-                print(f"Error parsing PROPFIND response for {remote_url}: {e}")
-                return None
-        elif response.status_code == 404:
-            return None
-        else:
-            # print(f"Unexpected PROPFIND response for {remote_url}: {response.status_code} - {response.text}")
-            return None
-
-
     @staticmethod
     def _is_safe_filename(filename):
         """
@@ -113,10 +94,21 @@ class NextcloudApiProxy:
         return filename not in ('.', '..') and not any(c in filename for c in '/\\:\0')
 
 
-    def list_remote_files(self, remote_folder):
+    @staticmethod
+    def _clean_etag(etag):
+        """Web servers in front of Nextcloud can mark the ETag as weak or compressed."""
+        return (etag or '').removeprefix('W/').strip('"').removesuffix('-gzip') or None
+
+
+    def list_files(self, remote_folder):
         """
         Lists the files in the remote folder by performing a PROPFIND with Depth 1.
-        Returns a dictionary mapping filenames to their last modification timestamps.
+        Returns a dictionary mapping filenames to a CloudFile.
+        Empty files are left out: they come from failed syncs, so they count as missing and
+        a device that still has the image uploads it again.
+
+        Raises if the listing can't be read. An incomplete one would make files look missing,
+        and they would be replaced by local ones.
         """
         folder_url = self._get_remote_url(remote_folder)
         headers = {'Depth': '1'}
@@ -130,34 +122,40 @@ class NextcloudApiProxy:
             raise Exception(f"Failed to list files: {response.status_code}")
         try:
             root = ET.fromstring(response.content)
-            ns = {'d': 'DAV:'}
-            # Each <d:response> represents either the folder itself or a file/subfolder
-            for response_elem in root.findall('d:response', ns):
-                href_elem = response_elem.find('d:href', ns)
-                if href_elem is None:
-                    continue
-                href = href_elem.text
-                # Extract the file name from the URL path
-                parsed = urllib.parse.urlparse(href)
-                path = parsed.path
-                filename = os.path.basename(path.rstrip('/'))
-                # Decode the filename to convert %20 back to spaces
-                filename = urllib.parse.unquote(filename)
-                # Skip the folder itself (empty filename)
-                if not filename:
-                    continue
-                if not self._is_safe_filename(filename):
-                    print(f"Skipping remote file with an unsafe name: {filename!r}")
-                    continue
-                mod_elem = response_elem.find('.//d:getlastmodified', ns)
-                if mod_elem is not None and mod_elem.text:
-                    remote_dt = parsedate_to_datetime(mod_elem.text)
-                    mod_time = remote_dt.timestamp()
-                else:
-                    mod_time = None
-                files[filename] = mod_time
-        except Exception as e:
-            print(f"Error parsing remote folder listing: {e}")
+        except ET.ParseError as e:
+            raise Exception(f"Could not read the file list from Nextcloud: {e}") from e
+        if root.tag != '{DAV:}multistatus':
+            raise Exception("Could not read the file list from Nextcloud: unexpected response")
+
+        ns = {'d': 'DAV:'}
+        # Each <d:response> represents either the folder itself or a file/subfolder
+        for response_elem in root.findall('d:response', ns):
+            href = response_elem.findtext('d:href', namespaces=ns)
+            if not href:
+                continue
+            # Skip folders, including the listed folder itself
+            if response_elem.find('.//d:resourcetype/d:collection', ns) is not None:
+                continue
+            # Extract the file name from the URL path
+            path = urllib.parse.urlparse(href).path
+            # Decode the filename to convert %20 back to spaces
+            filename = urllib.parse.unquote(path.rsplit('/', 1)[-1])
+            # Folder URLs end in '/', which leaves an empty filename
+            if not filename:
+                continue
+            if not self._is_safe_filename(filename):
+                print(f"Skipping remote file with an unsafe name: {filename!r}")
+                continue
+            size = response_elem.findtext('.//d:getcontentlength', namespaces=ns) or ''
+            size = int(size) if size.isdecimal() else None
+            if size == 0:
+                continue
+            try:
+                modified = parsedate_to_datetime(response_elem.findtext('.//d:getlastmodified', namespaces=ns)).timestamp()
+            except (TypeError, ValueError):
+                modified = None
+            etag = self._clean_etag(response_elem.findtext('.//d:getetag', namespaces=ns))
+            files[filename] = CloudFile(version=etag or str(modified), modified=modified, size=size)
         return files
 
 
@@ -168,19 +166,18 @@ class NextcloudApiProxy:
         Args:
             file_contents (bytes): The content of the file.
             remote_file (str): The remote file path.
+
+        Returns:
+            str: The ETag of the new version, or None if the server didn't send it.
+
+        Raises if the upload fails.
         """
-        remote_url = self._get_remote_url(remote_file)
-        
-        try:
-            # Sent as a stream so the timeout applies to each chunk. With plain bytes it would
-            # limit the whole upload, and large images on slow connections would fail.
-            response = self.session.put(remote_url, data=io.BytesIO(file_contents), timeout=REQUEST_TIMEOUT)
-            # if response.status_code in [200, 201, 204]:
-            #     print(f"Uploaded successfully to {remote_url}")
-            if response.status_code not in [200, 201, 204]:
-                raise Exception(f"Failed to upload. Status: {response.status_code}")
-        except Exception as e:
-            print(f"Error uploading: {e}")
+        # Sent as a stream so the timeout applies to each chunk. With plain bytes it would
+        # limit the whole upload, and large images on slow connections would fail.
+        response = self.session.put(self._get_remote_url(remote_file), data=io.BytesIO(file_contents), timeout=REQUEST_TIMEOUT)
+        if response.status_code not in [200, 201, 204]:
+            raise Exception(f"Failed to upload. Status: {response.status_code}")
+        return self._clean_etag(response.headers.get('OC-ETag') or response.headers.get('ETag'))
 
 
     def download_file(self, remote_file):
@@ -189,39 +186,25 @@ class NextcloudApiProxy:
 
         Args:
             remote_file (str): The remote file path.
-            local_path (str): The local path where the file will be saved.
+
+        Returns:
+            bytes: The content, or None if the file doesn't exist. Raises if the download fails.
         """
-        remote_url = self._get_remote_url(remote_file)
-        try:
-            response = self.session.get(remote_url, timeout=REQUEST_TIMEOUT)
-            if response.status_code == 200:
-                return response.content
-            elif response.status_code == 404:
-                print(f"File not found: {remote_url}")
-                return None
-            else:
-                raise Exception(f"Failed to download. Status: {response.status_code}")
-        except Exception as e:
-            print(f"Error downloading: {e}")
+        response = self.session.get(self._get_remote_url(remote_file), timeout=REQUEST_TIMEOUT)
+        if response.status_code == 200:
+            return response.content
+        if response.status_code == 404:
+            return None
+        raise Exception(f"Failed to download. Status: {response.status_code}")
 
 
     def delete_file(self, remote_file):
         """
-        Delete a file from Nextcloud.
-        
+        Delete a file from Nextcloud. Raises if that fails, but not if it is already gone.
+
         Args:
             remote_file (str): The remote file path.
         """
-        remote_url = self._get_remote_url(remote_file)
-        try:
-            response = self.session.delete(remote_url, timeout=REQUEST_TIMEOUT)
-            if response.status_code in [200, 204]:
-                # print(f"Deleted {remote_file}")
-                pass
-            elif response.status_code == 404:
-                print(f"File not found to delete: {remote_url}")
-            else:
-                raise Exception(f"Failed to delete. Status: {response.status_code}")
-        except Exception as e:
-            print(f"Error deleting: {e}")
-
+        response = self.session.delete(self._get_remote_url(remote_file), timeout=REQUEST_TIMEOUT)
+        if response.status_code not in [200, 204, 404]:
+            raise Exception(f"Failed to delete. Status: {response.status_code}")

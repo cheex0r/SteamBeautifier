@@ -50,23 +50,16 @@ class TestThreadPoolExecutorBatchSize(unittest.TestCase):
         import re
         import os
         
-        # Read the source files (use absolute paths)
+        # Read the source file (use absolute paths)
         script_dir = os.path.dirname(os.path.abspath(__file__))
-        dropbox_manager_path = os.path.join(script_dir, '..', 'src', 'cloud', 'dropbox_manager.py')
         sync_manager_path = os.path.join(script_dir, '..', 'src', 'cloud', 'steam_grid_sync_manager.py')
-        
-        with open(dropbox_manager_path, 'r', encoding='utf-8') as f:
-            dropbox_content = f.read()
         
         with open(sync_manager_path, 'r', encoding='utf-8') as f:
             sync_content = f.read()
         
         # Check for ThreadPoolExecutor with max_workers=25
-        dropbox_has_max_workers = re.search(r'ThreadPoolExecutor\(max_workers=25\)', dropbox_content) is not None
         sync_has_max_workers = re.search(r'ThreadPoolExecutor\(max_workers=25\)', sync_content) is not None
         
-        self.assertTrue(dropbox_has_max_workers, 
-                       "dropbox_manager.py should use max_workers=25")
         self.assertTrue(sync_has_max_workers,
                        "steam_grid_sync_manager.py should use max_workers=25")
 

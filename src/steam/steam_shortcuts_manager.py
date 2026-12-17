@@ -45,22 +45,34 @@ def parse_shortcuts_vdf(steam_dir, steam_id: SteamId):
     
     try:
         with open(file_path, 'rb') as f:
-            data = vdf.binary_load(f)
+            content = f.read()
     except FileNotFoundError:
         return {}
+    if not content:
+        raise ValueError("shortcuts.vdf is empty")
+    data = vdf.binary_loads(content)
         
     shortcuts = data.get('shortcuts', {})
     
     for app_id, app_data in shortcuts.items():
-        app_name = app_data.get('appname', 'Unknown')
+        # Steam versions differ in capitalization, such as "appname" and "AppName"
+        app_data = {key.lower(): value for key, value in app_data.items()}
+        app_name = app_data.get('appname')
+        if not app_name:
+            continue # Artwork is matched between devices by name
         exe_path = app_data.get('exe', 'Unknown')   
-        grid_image_id = _generate_non_steam_game_appid(exe_path, app_name)[0]
+        # Steam names the images after the stored ID (a signed 32-bit number). Files from
+        # older versions don't have one, there it is calculated from the path and name.
+        if app_data.get('appid'):
+            grid_image_id = str(app_data['appid'] & 0xFFFFFFFF)
+        else:
+            grid_image_id = _generate_non_steam_game_appid(exe_path, app_name)[0]
         app_info = {
             'AppName': app_name,
             'Exe': exe_path,
-            'StartDir': app_data.get('StartDir', 'Unknown'),
-            'LaunchOptions': app_data.get('LaunchOptions', ''),
-            'ShortcutPath': app_data.get('ShortcutPath', ''),
+            'StartDir': app_data.get('startdir', 'Unknown'),
+            'LaunchOptions': app_data.get('launchoptions', ''),
+            'ShortcutPath': app_data.get('shortcutpath', ''),
             'Icon': app_data.get('icon', ''),
             'Tags': app_data.get('tags', []),
             'AppId': str(app_id),
