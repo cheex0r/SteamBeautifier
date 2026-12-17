@@ -1,4 +1,3 @@
-from cloud.dropbox_manager import DropboxManager
 from filemanagers.config_file_manager import ConfigFileManager
 from config.start_on_boot_manager import start_on_boot
 from steam.launch_steam import launch_steam
@@ -6,15 +5,18 @@ from steam.steam_directory_finder import get_grid_path, get_steam_ids
 from steam.steam_image_downloader import download_missing_images
 from steam.steam_remove_whats_new import remove_whats_new
 from steam.steam_shortcuts_manager import parse_shortcuts_vdf
-from steam.steam_id import SteamId
+from steam.steam_id import SteamId, parse_steam_ids
 from steam.steam_directory_finder import get_steam_path
 from filemanagers.dropbox_manifest_file_manager import DropboxManifestFileManager
 
 from api_proxies.nextcloud_api_proxy import NextcloudApiProxy
+from api_proxies.steam_api_proxy import SteamApiError
+from cloud.dropbox_manager import DropboxManager
 from cloud.nextcloud_manager import NextcloudManager
 from cloud.steam_grid_sync_manager import SteamGridSyncManager
 
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, TimeRemainingColumn
 from rich.panel import Panel
 from rich.text import Text
@@ -60,20 +62,28 @@ def main():
 
         if not config:
             progress.console.print("[yellow]Configuration not found. Launching setup...[/yellow]")
+            # Command-line prompts need the display to themselves: each redraw erases typed text
+            progress.stop()
             config = config_file_manager.edit_preferences(use_gui=True)
-            
+            progress.start()
+
             if not config:
                 progress.console.print("[red]Setup cancelled. Exiting.[/red]")
                 return
 
-        start_on_boot(config.get('start_on_boot', False))
+        try:
+            start_on_boot(config.get('start_on_boot', False))
+        except Exception as e:
+            progress.console.print(f"[red]Could not change whether the app starts with your computer: {escape(str(e))}[/red]")
         
         if config['remove_whats_new']:
             progress.update(setup_task, description="[green]Removing 'What's New' section...")
-            remove_whats_new()
-            progress.console.print("[green]✔ 'What's New' section removed[/green]")
+            if remove_whats_new():
+                progress.console.print("[green]✔ 'What's New' section removed[/green]")
+            else:
+                progress.console.print("[yellow]Could not remove the 'What's New' section[/yellow]")
 
-        if config['launch'] or config['bigpicture']:
+        if config['launch']:
             launch_task = progress.add_task("[yellow]Launching Steam...", total=None)
             launch_steam(config['bigpicture'])
             progress.update(launch_task, total=100, completed=100)
@@ -81,162 +91,136 @@ def main():
         progress.update(setup_task, total=100, completed=100, visible=False)
 
         steam_path = get_steam_path()
-        steam_id64s = config.get('steam_id', '*')
-        if steam_id64s.strip() == '*':
+        if not steam_path:
+            progress.console.print("[red]Steam installation not found. Nothing was synced.[/red]")
+            return
+
+        succeeded = True
+        steam_id64s = (config.get('steam_id') or '*').strip()
+        if steam_id64s == '*':
             steam_ids = get_steam_ids()
         else:
-            steam_ids = [SteamId(steamid64=steam_id64.strip()) for steam_id64 in steam_id64s.split(',')]
+            steam_ids, invalid = parse_steam_ids(steam_id64s)
+            for part in invalid:
+                progress.console.print(f"[red]'{escape(part)}' is not a valid SteamID64 (17 digits). Please correct it in the configuration.[/red]")
+                succeeded = False
 
         for steam_id in steam_ids: 
             user_task = progress.add_task(f"[bold blue]Processing User: {steam_id.get_steamid()}", total=None)
-            _run_task_for_user(config, steam_path, steam_id, progress)
+            try:
+                succeeded &= _run_task_for_user(config, steam_path, steam_id, progress)
+            except Exception as e:
+                # The other users can still be synced
+                progress.console.print(f"[red]Unexpected error ({type(e).__name__}): {escape(str(e))}[/red]")
+                succeeded = False
             progress.update(user_task, completed=100) # Keep visible so we know which user was processed
 
 
 
-    console.print("[bold green]All tasks completed successfully![/bold green]")
+    if succeeded:
+        console.print("[bold green]All tasks completed successfully![/bold green]")
+    else:
+        console.print("[bold yellow]Finished, but some tasks failed. See the messages above.[/bold yellow]")
+
+
+def _finish_step(progress, task_id, title):
+    """Show a step as finished."""
+    # Ensure bar looks complete even if 0 files
+    for task in progress.tasks:
+        if task.id == task_id and not task.total:
+            progress.update(task_id, total=1, completed=1)
+    progress.update(task_id, description=f"[green]☁️  {title} complete")
+
+
+def _fail_step(progress, task_id, title, error):
+    progress.console.print(f"[red]{title} error: {escape(str(error))}[/red]")
+    progress.update(task_id, description=f"[red]☁️  {title} failed")
 
 
 def _run_task_for_user(config, steam_path, steam_id: SteamId, progress):
+    """Returns True if every task succeeded."""
     local_grid_file_path = get_grid_path(steam_id)
     non_steam_games = parse_shortcuts_vdf(steam_path, steam_id)
-    sync_manager = None
+    succeeded = True
 
-    if config.get('nextcloud_url', False):
-        # cloud_task = progress.add_task(f"Setting up Nextcloud for {steam_id.get_steamid()}", total=None)
-        # console.print(f"Nextcloud URL: {config['nextcloud_url']}")
+    sync_manager = None
+    # Configs saved before 'nextcloud_sync' was added only have the URL
+    if config.get('nextcloud_sync', True) and config.get('nextcloud_url'):
+        if not config['nextcloud_url'].strip().lower().startswith('https://'):
+            progress.console.print("[yellow]Warning: the Nextcloud URL doesn't use https://, so your password is sent unencrypted.[/yellow]")
         cloud_folder = f"{config.get('nextcloud_base_folder', 'SteamBeautifier')}/{steam_id.get_steamid()}"
         api_proxy = NextcloudApiProxy(config['nextcloud_url'], config['nextcloud_user'], config['nextcloud_password'])
-        nextcloud_manager = NextcloudManager(api_proxy, cloud_folder)
-        sync_manager = SteamGridSyncManager(nextcloud_manager, non_steam_games)
-        # progress.update(cloud_task, completed=100)
+        sync_manager = SteamGridSyncManager(NextcloudManager(api_proxy, cloud_folder), non_steam_games)
 
     dropbox_manager = None
     if config['dropbox_sync']:
-        db_setup_task = progress.add_task("Initializing Dropbox connection...", total=None)
-        dropbox_manifest_file_manager = DropboxManifestFileManager(steam_id)
-        dropbox_manifest = dropbox_manifest_file_manager.load_or_create_manifest()
-        dropbox_manager = _get_dropbox_manager(config, steam_id, dropbox_manifest, progress.console)
-        progress.update(db_setup_task, completed=100, visible=False)
+        try:
+            dropbox_manifest_file_manager = DropboxManifestFileManager(steam_id)
+            dropbox_manifest = dropbox_manifest_file_manager.load_or_create_manifest()
+            dropbox_manager = _get_dropbox_manager(config, steam_id, dropbox_manifest, progress.console)
+        except Exception as e:
+            progress.console.print(f"[red]Could not connect to Dropbox: {escape(str(e))}[/red]")
+        succeeded &= dropbox_manager is not None
 
     # 1. Cloud Download (Sync Down)
     if sync_manager:
-        sync_id = progress.add_task("☁️  Nextcloud: Syncing from cloud...", total=None)
-        try:
-            sync_manager.download_steam_games_grid(local_grid_file_path, progress=progress, task_id=sync_id)
-            sync_manager.download_non_steam_games_grid(local_grid_file_path, progress=progress, task_id=sync_id)
-            
-            # Ensure bar looks complete even if 0 files
-            # Ensure bar looks complete even if 0 files
-            final_total = None
-            final_completed = None
-            for task in progress.tasks:
-                if task.id == sync_id and (task.total is None or task.total == 0):
-                    final_total = 1
-                    final_completed = 1
-            
-            p_kwargs = {"description": "[green]☁️  Nextcloud: Download complete"}
-            if final_total:
-                p_kwargs["total"] = final_total
-                p_kwargs["completed"] = final_completed
-            progress.update(sync_id, **p_kwargs)
-        except Exception as e:
-            progress.console.print(f"[red]Nextcloud download error: {e}[/red]")
-    
-    if dropbox_manager:
-        down_task = progress.add_task("[cyan]☁️  Dropbox: Syncing from cloud...", total=None) 
-        dropbox_manager.download_newer_files(
-            local_grid_file_path,
-            non_steam_games,
-            progress=progress,
-            task_id=down_task)
-        
-        # Ensure bar looks complete even if 0 files
-        # Ensure bar looks complete even if 0 files
-        final_total = None
-        final_completed = None
-        for task in progress.tasks:
-            if task.id == down_task and (task.total is None or task.total == 0):
-                final_total = 1
-                final_completed = 1
+        def download_from_nextcloud(**kwargs):
+            sync_manager.download_steam_games_grid(local_grid_file_path, **kwargs)
+            sync_manager.download_non_steam_games_grid(local_grid_file_path, **kwargs)
 
-        p_kwargs = {"description": "[green]☁️  Dropbox: Download complete", "visible": True}
-        if final_total:
-            p_kwargs["total"] = final_total
-            p_kwargs["completed"] = final_completed
-        progress.update(down_task, **p_kwargs)
+        succeeded &= _run_sync_step(progress, "Nextcloud: Download", download_from_nextcloud)
+
+    if dropbox_manager:
+        manager = dropbox_manager
+        if not _run_sync_step(progress, "Dropbox: Download",
+                              lambda **kwargs: manager.download_newer_files(local_grid_file_path, non_steam_games, **kwargs)):
+            dropbox_manager = None  # Don't upload anything without knowing what is there
+            succeeded = False
 
     # 2. Fetch Missing Art (SteamGridDB)
-    if config['download-images']:
+    if config['download-images'] and not succeeded:
+        progress.console.print("[yellow]Skipping the download of missing art: your own artwork in the cloud couldn't be checked first.[/yellow]")
+    elif config['download-images']:
         img_task = progress.add_task("[magenta]🎨 Fetching missing art...", total=None)
-        download_missing_images(config['steam_api_key'],
-                                config['steamgriddb_api_key'],
-                                steam_id,
-                                progress=progress,
-                                task_id=img_task)
-        
-        # Ensure bar looks complete even if 0 files
-        # Ensure bar looks complete even if 0 files
-        final_total = None
-        final_completed = None
-        for task in progress.tasks:
-            if task.id == img_task and (task.total is None or task.total == 0):
-                final_total = 1
-                final_completed = 1
-
-        p_kwargs = {"description": "[green]☁️  Art: Download complete", "visible": True}
-        if final_total:
-            p_kwargs["total"] = final_total
-            p_kwargs["completed"] = final_completed
-        progress.update(img_task, **p_kwargs)
+        try:
+            download_missing_images(config['steam_api_key'],
+                                    config['steamgriddb_api_key'],
+                                    steam_id,
+                                    progress=progress,
+                                    task_id=img_task)
+            _finish_step(progress, img_task, "Art: Download")
+        except (SteamApiError, OSError) as e:
+            _fail_step(progress, img_task, "Art: Download", e)
+            succeeded = False
+        except Exception as e:
+            _fail_step(progress, img_task, "Art: Download", f"unexpected {type(e).__name__}")
+            succeeded = False
 
     # 3. Cloud Upload (Sync Up)
     if dropbox_manager:
-        up_task = progress.add_task("[cyan]☁️  Dropbox: Syncing to cloud...", total=None)
-        dropbox_manager.upload_newer_files(
-            local_grid_file_path,
-            non_steam_games,
-            progress=progress,
-            task_id=up_task)
-        dropbox_manifest_file_manager.save_file(dropbox_manager.get_manifest())
-        dropbox_manager.upload_manifest()
-        
-         # Ensure bar looks complete even if 0 files
-         # Ensure bar looks complete even if 0 files
-        final_total = None
-        final_completed = None
-        for task in progress.tasks:
-            if task.id == up_task and (task.total is None or task.total == 0):
-                final_total = 1
-                final_completed = 1
-        
-        p_kwargs = {"description": "[green]☁️  Dropbox: Upload complete", "visible": True}
-        if final_total:
-            p_kwargs["total"] = final_total
-            p_kwargs["completed"] = final_completed
-        progress.update(up_task, **p_kwargs)
-    
-    if sync_manager:
-        sync_up_task = progress.add_task("☁️  Nextcloud: Syncing to cloud...", total=None)
-        try:
-            sync_manager.upload_directory(local_grid_file_path, progress=progress, task_id=sync_up_task)
-            
-             # Ensure bar looks complete even if 0 files
-            final_total = None
-            final_completed = None
-            for task in progress.tasks:
-                if task.id == sync_up_task and (task.total is None or task.total == 0):
-                    final_total = 1
-                    final_completed = 1
+        def upload_to_dropbox(**kwargs):
+            dropbox_manager.upload_newer_files(local_grid_file_path, non_steam_games, **kwargs)
+            dropbox_manifest_file_manager.save_file(dropbox_manager.get_manifest())
+            dropbox_manager.upload_manifest()
 
-            p_kwargs = {"description": "[green]☁️  Nextcloud: Upload complete"}
-            if final_total:
-                p_kwargs["total"] = final_total
-                p_kwargs["completed"] = final_completed
-            progress.update(sync_up_task, **p_kwargs)
-        except Exception as e:
-            progress.console.print(f"[red]Nextcloud upload error: {e}[/red]")
-            progress.update(sync_up_task, description="[red]☁️  Nextcloud: Upload failed")
+        succeeded &= _run_sync_step(progress, "Dropbox: Upload", upload_to_dropbox)
+
+    if sync_manager:
+        succeeded &= _run_sync_step(progress, "Nextcloud: Upload",
+                                    lambda **kwargs: sync_manager.upload_directory(local_grid_file_path, **kwargs))
+    return succeeded
+
+
+def _run_sync_step(progress, title, step):
+    """Returns False if the step failed."""
+    task = progress.add_task(f"[cyan]☁️  {title}...", total=None)
+    try:
+        step(progress=progress, task_id=task)
+    except Exception as e:
+        _fail_step(progress, task, title, e)
+        return False
+    _finish_step(progress, task, title)
+    return True
 
 
 def _get_dropbox_manager(config, steam_id, dropbox_manifest, console):
