@@ -97,6 +97,43 @@ class TestWhatsNew(unittest.TestCase):
         self.assertTrue(self.hide_section(hidden, replace=replace)[0])
         replace.assert_not_called()
 
+    def test_finds_hashed_chunk_stylesheet_and_class_from_js(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(steam_remove_whats_new, 'get_steam_path', return_value=folder):
+            steamui_dir = os.path.join(folder, 'steamui')
+            css_dir = os.path.join(steamui_dir, 'css')
+            os.makedirs(css_dir)
+            js_path = os.path.join(steamui_dir, 'chunk~abc123.js')
+            css_path = os.path.join(css_dir, 'chunk~abc123.css')
+            other_css_path = os.path.join(css_dir, 'chunk~other.css')
+            with open(js_path, 'w') as f:
+                f.write(
+                    'var e=`UnrelatedGlobal`;'
+                    'var TXi=`txLryFC2Jig-`;'
+                    'function render(){let{className:e,bInGamepadUI:n}=this.props;'
+                    'return(0,Y.jsx)(`div`,{className:U(e,TXi),children:(0,Y.jsx)(So,{'
+                    'children:(0,Y.jsx)(sS,{className:void 0,name:A(`#LibraryHome_NewUpdates`)})})})}'
+                )
+            with open(other_css_path, 'w') as f:
+                f.write('.UnrelatedGlobal{display:flex;color:white}')
+            original_css = (
+                '@media (prefers-contrast:more){.txLryFC2Jig-{background:#000}}'
+                '.OtherRule{color:red}'
+                '.txLryFC2Jig-{box-sizing:border-box;height:324px;padding-top:16px}'
+                '.LibraryDisplaySizeSmall .txLryFC2Jig-{height:283px}'
+            )
+            with open(css_path, 'w') as f:
+                f.write(original_css)
+
+            self.assertTrue(steam_remove_whats_new.remove_whats_new())
+            with open(css_path) as f:
+                updated = f.read()
+            self.assertIn('.txLryFC2Jig-{display: none !important;', updated)
+            self.assertIn('@media (prefers-contrast:more){.txLryFC2Jig-{background:#000}}', updated)
+            self.assertEqual(len(updated), len(original_css))
+            with open(other_css_path) as f:
+                self.assertEqual(f.read(), '.UnrelatedGlobal{display:flex;color:white}')
+
 
 class TestSyncSelection(unittest.TestCase):
     DROPBOX = {'dropbox_sync': True, 'dropbox_app_key': 'k', 'dropbox_app_secret': 's', 'dropbox_refresh_token': 't'}
