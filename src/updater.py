@@ -53,6 +53,39 @@ def is_supported():
     return is_packaged() and 'dev' not in __version__
 
 
+def get_main_app():
+    """Returns the command that starts Steam Beautifier itself from its settings app, or None if it isn't next to it."""
+    if is_packaged():
+        path = os.path.join(os.path.dirname(os.path.realpath(sys.executable)), MAIN_ASSET)
+        return [path] if os.path.exists(path) else None
+    return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'main.py')]
+
+
+def start_main_app(command):
+    """Doesn't wait for it. It shares the terminal of this app, which stays open until both are done. Raises OSError."""
+    if is_packaged():
+        subprocess.Popen(command, env=_get_clean_environment())
+    else:
+        subprocess.Popen(command, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@contextlib.contextmanager
+def clean_environment():
+    """For starting another program from this process, such as the browser: a packaged app would make it use our files."""
+    if not is_packaged():
+        yield
+        return
+    original = dict(os.environ)
+    clean = _get_clean_environment()
+    os.environ.clear()
+    os.environ.update(clean)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(original)
+
+
 def remember_setting(is_enabled):
     """So that a version that can't read the settings can still be replaced, see main."""
     if was_enabled() != is_enabled:
