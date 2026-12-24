@@ -31,6 +31,28 @@ def is_generic_artwork(image, name):
     return get_generic_artwork_mark(name).encode() in image
 
 
+def is_unmarked_generic_artwork(image):
+    """
+    Returns True if the image (path or content) looks like one that version 1.2.1 or older downloaded. They saved a PNG with the default
+    settings of Pillow and without a mark. An image that the user chose can look the same.
+    """
+    with BytesIO(image) if isinstance(image, bytes) else open(image, 'rb') as f:
+        if f.read(8) != b'\x89PNG\r\n\x1a\n':
+            return False
+        sizes = []
+        while len(header := f.read(8)) == 8:
+            size, kind = int.from_bytes(header[:4], 'big'), header[4:]
+            if kind not in (b'IHDR', b'PLTE', b'tRNS', b'iCCP', b'IDAT', b'IEND'):
+                return False
+            start = f.tell()
+            if kind == b'IDAT':
+                if not sizes and f.read(2) != b'\x78\x9c':  # Another compression level
+                    return False
+                sizes.append(size)
+            f.seek(start + size + 4)
+    return bool(sizes) and all(size == sizes[0] >= 65536 for size in sizes[:-1])
+
+
 def save_image_as_png(url, filename, overwrite=True):
     """overwrite: False to keep artwork that is already there, also in other image formats."""
     try:

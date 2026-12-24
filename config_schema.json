@@ -108,7 +108,7 @@
         },
         "nextcloud_user": {
             "type": "str",
-            "description": "Enter the Nextcloud user name.",
+            "description": "Enter the Nextcloud user name (not the email address).",
             "default": "",
             "depends_on": "nextcloud_sync"
         },
