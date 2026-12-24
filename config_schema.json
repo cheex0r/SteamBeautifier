@@ -10,6 +10,11 @@
             "description": "Start Steam Beautifier with your computer? (Windows only)",
             "default": false
         },
+        "auto_update": {
+            "type": "bool",
+            "description": "Update Steam Beautifier automatically?",
+            "default": false
+        },
         "steam_id": {
             "type": "str",
             "description": "Enter your SteamID64 ( * for all users )",

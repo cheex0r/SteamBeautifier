@@ -1,5 +1,14 @@
+import contextlib
+import math
 import os
+import subprocess
+import sys
+import threading
+import traceback
 
+import requests
+
+import updater
 from filemanagers.config_file_manager import ConfigFileManager
 from config.start_on_boot_manager import start_on_boot
 from steam.launch_steam import launch_steam
@@ -45,19 +54,43 @@ HEADER = r"""
     \/___/  \/____/\/__/\/_/ \/___/   \/__/ \/_/\/_/   \/_/\/____/ \/_/                                                        
 """
 
+# Steam starts after the first check for updates, so these are short (in seconds). The end of the run has time for the rest
+QUICK_TIMEOUT = (3, 5)  # To connect and to answer
+CHECK_LIMIT = 8  # For the whole check
+DOWNLOAD_LIMIT = 30
+
 console = Console()
 
 def main():
-    console.print(Panel(Text(HEADER, justify="left", style="bold cyan"), title="Welcome", subtitle=f"v{__version__}"))
+    if '--version' in sys.argv[1:]:  # The updater checks with this whether a new version works
+        print(__version__)
+        return
+
+    if updater.is_packaged():
+        updater.remove_old_files()
+    try:
+        _run()
+    except Exception:
+        if not updater.is_supported() or not updater.was_enabled():
+            raise
+        # Every start may end like this, also before the usual check. A newer version could be the only way out
+        traceback.print_exc()
+        try:
+            release = updater.find_update()
+            if release:
+                print(f"Updating to {release['tag_name']}...")
+                updater.install_update(release)
+                sys.exit(updater.restart(release))
+        except Exception as e:
+            print(f"Could not update: {e}")
+        sys.exit(1)
+
+
+def _run():
+    console.print(Panel(Text(HEADER, justify="left", style="bold cyan"), title="Welcome", subtitle=_get_version()))
+    check_again = False
     
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-        TimeRemainingColumn(),
-        console=console
-    ) as progress:
+    with _create_progress() as progress:
         
         setup_task = progress.add_task("[green]Loading configuration...", total=None)
         
@@ -74,6 +107,29 @@ def main():
             if not config:
                 progress.console.print("[red]Setup cancelled. Exiting.[/red]")
                 return
+
+        if updater.is_supported():
+            updater.remember_setting(bool(config.get('auto_update')))
+        if config.get('auto_update'):
+            try:
+                release = _install_update(progress, is_quick=True)
+                if release:
+                    progress.update(setup_task, visible=False)
+                    progress.stop()
+                    sys.exit(updater.restart(release))
+            except requests.RequestException:
+                check_again = True  # The network is slow, or not ready yet, as often when the device starts
+            except updater.NotRestoredError as e:
+                # Loading more modules would fail now, so do only what matters most
+                progress.console.print(f"[red]Could not update: {escape(str(e))}[/red]")
+                if config['launch']:
+                    launch_steam(config['bigpicture'])
+                sys.exit(1)
+            except updater.UpdateError as e:
+                # The previous version is back, so go on with it
+                progress.console.print(f"[yellow]Could not update: {escape(str(e))}[/yellow]")
+                progress.update(setup_task, visible=True)
+                progress.start()
 
         try:
             start_on_boot(config.get('start_on_boot', False))
@@ -97,6 +153,9 @@ def main():
         steam_path = get_steam_path()
         if not steam_path:
             progress.console.print("[red]Steam installation not found. Nothing was synced.[/red]")
+            progress.stop()
+            if check_again:
+                _update_at_the_end()
             return
 
         succeeded = True
@@ -125,6 +184,89 @@ def main():
         console.print("[bold green]All tasks completed successfully![/bold green]")
     else:
         console.print("[bold yellow]Finished, but some tasks failed. See the messages above.[/bold yellow]")
+
+    if check_again:
+        _update_at_the_end()
+
+
+def _update_at_the_end():
+    """Do nothing after this, see updater.install_update."""
+    try:
+        with _create_progress() as progress:
+            _install_update(progress)
+    except requests.RequestException as e:
+        console.print(f"[yellow]Could not check for updates ({type(e).__name__}). Trying again next time.[/yellow]")
+
+
+def _get_version():
+    if not updater.is_packaged():
+        # The source code has no version number of its own
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            return subprocess.run(['git', 'describe', '--tags', '--always'], cwd=os.path.dirname(os.path.abspath(__file__)),
+                                  capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    return f"v{__version__}"
+
+
+def _create_progress():
+    return Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TimeRemainingColumn(),
+        console=console
+    )
+
+
+def _find_update_quickly():
+    """The timeout of requests doesn't include looking up the name of the server, which can take long without a network."""
+    results = []
+
+    def find():
+        try:
+            results.append((updater.find_update(QUICK_TIMEOUT), None))
+        except Exception as e:
+            results.append((None, e))
+
+    thread = threading.Thread(target=find, daemon=True)
+    thread.start()
+    thread.join(CHECK_LIMIT)
+    if not results:
+        raise requests.Timeout("GitHub doesn't answer")
+    release, error = results[0]
+    if error:
+        raise error
+    return release
+
+
+def _install_update(progress, is_quick=False):
+    """
+    Returns the release if a newer version was installed, otherwise None. It is used from the next start on.
+    Raises requests.RequestException if GitHub can't be reached or, with is_quick, if it takes too long.
+    Other problems are only shown.
+    """
+    if not updater.is_supported():
+        progress.console.print("[yellow]Automatic updates only work with the executables from a release, not with the source code or your own builds.[/yellow]")
+        return None
+    task = progress.add_task("[green]Checking for updates...", total=None)
+    try:
+        release = _find_update_quickly() if is_quick else updater.find_update()
+        if not release:
+            return None
+        progress.update(task, description=f"[green]Updating to {escape(release['tag_name'])}...")
+        updater.install_update(release, lambda completed, total: progress.update(task, completed=completed, total=total),
+                               DOWNLOAD_LIMIT if is_quick else math.inf)
+        # Only plain characters: where the output can't show a symbol, this would fail after the update
+        progress.console.print(f"[green]Updated to {escape(release['tag_name'])}[/green]")
+        return release
+    except requests.RequestException:
+        raise
+    except Exception as e:
+        # The current version still works
+        progress.console.print(f"[yellow]Could not update: {escape(str(e))}[/yellow]")
+        return None
+    finally:
+        progress.remove_task(task)
 
 
 def _finish_step(progress, task_id, title, manager=None):

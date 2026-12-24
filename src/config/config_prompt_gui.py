@@ -20,9 +20,14 @@ class ConfigPromptGui:
         self.links = {}  # To store all link widgets
         self.visible_states = {} # Track password visibility states
 
+        # Below the form, and never cut off: on small screens, only the form gets less space and can be scrolled
+        self.save_button = tk.Button(root, text="Save", command=self._save_config)
+        self.save_button.pack(side='bottom', pady=10)
+        form = self._create_scrollable_form()
+
         row = 0
         for group_key, items in schema.items():
-            group = tk.LabelFrame(root, text=group_key, padx=5, pady=5)
+            group = tk.LabelFrame(form, text=group_key, padx=5, pady=5)
             group.pack(padx=10, pady=10)  # Use pack for the frame itself
             group_row = 0
             for key, config in items.items():
@@ -30,13 +35,34 @@ class ConfigPromptGui:
                 group_row += 1
             row += 1
 
-        # Place the Save button below the form
-        self.save_button = tk.Button(root, text="Save", command=self._save_config)
-        self.save_button.pack(pady=10)  # Use pack for the Save button
-
         self._update_dropbox_url()
         self._update_visibility()
         self.final_config = None
+
+        # At the top of the screen, where the whole window fits
+        root.update_idletasks()
+        root.geometry(f'+{max(root.winfo_screenwidth() - root.winfo_reqwidth(), 0) // 2}+0')
+
+
+    def _create_scrollable_form(self):
+        canvas = tk.Canvas(self.root, highlightthickness=0)
+        scrollbar = tk.Scrollbar(self.root, command=canvas.yview)
+        scrollbar.pack(side='right', fill='y')
+        canvas.pack(side='left', fill='both', expand=True)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        form = tk.Frame(canvas)
+        canvas.create_window(0, 0, window=form, anchor='nw')
+
+        def fit(event):
+            # The rest is for the title bar, the taskbar and the space around the form
+            available = self.root.winfo_screenheight() - self.save_button.winfo_reqheight() - 160
+            canvas.configure(scrollregion=(0, 0, event.width, event.height), width=event.width, height=min(event.height, available))
+
+        form.bind('<Configure>', fit)
+        self.root.bind('<MouseWheel>', lambda event: canvas.yview_scroll(-1 if event.delta > 0 else 1, 'units'))
+        self.root.bind('<Button-4>', lambda event: canvas.yview_scroll(-1, 'units'))  # The mouse wheel on Linux
+        self.root.bind('<Button-5>', lambda event: canvas.yview_scroll(1, 'units'))
+        return form
 
 
     def add_item_to_group(self, group, key, config, row):

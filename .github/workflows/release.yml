@@ -3,21 +3,63 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version number (e.g., 1.2.3)'
+      bump:
+        description: 'Which part of the version number to increase'
         required: true
-        default: '1.0.0'
+        type: choice
+        options: [patch, minor, major]
+      prerelease:
+        description: 'Pre-release: devices do not install it automatically'
+        type: boolean
+        default: false
+
+concurrency: release
 
 jobs:
+  version:
+    # Calculated instead of typed: devices that update automatically never go back from a version that is too high
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - name: Check the branch
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases can only be made from the main branch"; exit 1; }
+
+      - name: Calculate the next version
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          # Tags also cover pre-releases and deleted releases, which some devices may still have. v12.2 was a typo
+          latest=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' | sed 's|^refs/tags/||' \
+            | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | grep -vx 'v12\.2' | sort -V | tail -n 1)
+          [[ $latest =~ ^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || { echo "Could not read the existing versions"; exit 1; }
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[4]:-0}
+          case $BUMP in
+            major) version=$((major + 1)).0.0 ;;
+            minor) version=$major.$((minor + 1)).0 ;;
+            patch) version=$major.$minor.$((patch + 1)) ;;
+          esac
+          echo "$latest -> v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   test:
     # The settings window and Windows encryption tests are skipped on Linux
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
-            requirements: requirements.txt
+            source: requirements.txt
+            requirements: linux.txt
           - os: windows-latest
-            requirements: requirements-windows.txt
+            source: requirements-windows.txt
+            # winshell is only published as source code. This builds it with the setuptools from build.txt
+            requirements: windows.txt --no-binary winshell --no-build-isolation
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
@@ -30,7 +72,13 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r ${{ matrix.requirements }}
+          pip install --require-hashes --only-binary :all: -r packaging/requirements/build.txt
+          pip install --require-hashes --only-binary :all: -r packaging/requirements/${{ matrix.requirements }}
+
+      # Fails if an installed package doesn't fit, because it can't download another one
+      - name: Check that packaging/requirements is up to date (see RELEASE_SETUP.md)
+        run: |
+          pip install --no-index -r ${{ matrix.source }} -r packaging/requirements/build.in
 
       - name: Run tests
         run: |
@@ -38,9 +86,9 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
-    needs: test
+    needs: [version, test]
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -52,16 +100,15 @@ jobs:
 
       - name: Set version
         run: |
-          $version = "${{ inputs.version }}"
+          $version = "${{ needs.version.outputs.version }}"
           $content = "__version__ = `"$version`""
           Set-Content -Path "src/version.py" -Value $content
           Write-Host "Version set to $version"
 
       - name: Install dependencies
         run: |
-          pip install pyinstaller
-          pip install -r requirements.txt
-          pip install -r requirements-windows.txt
+          pip install --require-hashes --only-binary :all: -r packaging/requirements/build.txt
+          pip install --require-hashes --only-binary :all: --no-binary winshell --no-build-isolation -r packaging/requirements/windows.txt
 
       - name: Build Windows executables
         run: |
@@ -91,6 +138,13 @@ jobs:
             --console `
             src/configure.py
 
+      - name: Check that the executables start
+        run: |
+          foreach ($name in "steam_beautifier", "steam_beautifier_config") {
+            $version = & "dist/$name.exe" --version
+            if ($version -ne "${{ needs.version.outputs.version }}") { throw "$name reports '$version'" }
+          }
+
       - name: Upload Windows executables
         uses: actions/upload-artifact@v4
         with:
@@ -99,10 +153,12 @@ jobs:
           retention-days: 30
 
   build-linux:
-    runs-on: ubuntu-latest
-    needs: test
+    # Executables need the glibc of the system that builds them or a newer one, so an update to a newer Ubuntu
+    # could lock out the Steam Deck
+    runs-on: ubuntu-24.04
+    needs: [version, test]
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -114,18 +170,26 @@ jobs:
 
       - name: Set version
         run: |
-          echo "__version__ = '${{ inputs.version }}'" > src/version.py
-          echo "Version set to ${{ inputs.version }}"
+          echo "__version__ = '${{ needs.version.outputs.version }}'" > src/version.py
+          echo "Version set to ${{ needs.version.outputs.version }}"
 
       - name: Install dependencies
         run: |
-          pip install pyinstaller
-          pip install -r requirements.txt
+          pip install --require-hashes --only-binary :all: -r packaging/requirements/build.txt
+          pip install --require-hashes --only-binary :all: -r packaging/requirements/linux.txt
 
       - name: Build Linux executables
         run: |
           chmod +x scripts/build_linux.sh
           ./scripts/build_linux.sh
+
+      - name: Check that the executables start
+        run: |
+          for name in steam_beautifier steam_beautifier_config; do
+            version=$("release/linux/$name" --version)
+            [ "$version" = "${{ needs.version.outputs.version }}" ] || { echo "$name reports '$version'"; exit 1; }
+          done
+          cp install_steambeautifier_linux.sh release/linux/
 
       - name: Upload Linux executables
         uses: actions/upload-artifact@v4
@@ -136,7 +200,7 @@ jobs:
 
   create-release:
     runs-on: ubuntu-latest
-    needs: [build-windows, build-linux]
+    needs: [version, build-windows, build-linux]
     permissions:
       contents: write
     steps:
@@ -152,39 +216,39 @@ jobs:
           name: steam-beautifier-linux
           path: release/linux/
 
+      # Devices install the latest release automatically. This command publishes it only after all files are uploaded
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
-        with:
-          files: |
-            dist/steam_beautifier.exe
-            dist/steam_beautifier_config.exe
-            release/linux/steam_beautifier
-            release/linux/steam_beautifier_config
-          name: Release v${{ inputs.version }}
-          tag_name: v${{ inputs.version }}
-          body: |
-            ## Steam Beautifier v${{ inputs.version }}
-            
-            ### Windows Executables
-            - `steam_beautifier.exe` - Main executable
-            - `steam_beautifier_config.exe` - Configuration utility
-            
-            ### Linux Executables (for Steam Deck)
-            - `steam_beautifier` - Main executable (35MB)
-            - `steam_beautifier_config` - Configuration utility (35MB)
-            
-            ### Installation
-            #### Windows
-            1. Download `steam_beautifier_config.exe` and `steam_beautifier.exe`
-            2. Run `steam_beautifier_config.exe` to configure
-            3. Run `steam_beautifier.exe` to sync and launch Steam
-            
-            #### Steam Deck / Linux
-            1. Download `steam_beautifier` and `steam_beautifier_config`
-            2. Make executable: `chmod +x steam_beautifier steam_beautifier_config`
-            3. Run `steam_beautifier_config` to configure
-            4. Run `steam_beautifier` to sync and launch Steam
-          draft: false
-          prerelease: false
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          KIND: ${{ inputs.prerelease && '--prerelease' || '--latest' }}
+        run: |
+          # An old run that is started again still has its old number. Devices would get that version instead of the newest one
+          tags=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref' | sed 's|^refs/tags/||' \
+            | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | grep -vx 'v12\.2' || true)
+          [ -n "$tags" ] || { echo "Could not read the existing versions"; exit 1; }
+          if grep -qx "v$VERSION" <<< "$tags" || [ "$(sort -V <<< "$tags"$'\n'"v$VERSION" | tail -n 1)" != "v$VERSION" ]; then
+            echo "::error::v$VERSION or a newer version already exists. Start a new run instead"; exit 1
+          fi
+          cat > notes.md <<'EOF'
+          Devices with automatic updates install the latest release the next time Steam Beautifier runs.
+
+          ### Installation
+          #### Windows
+          1. Download `steam_beautifier_config.exe` and `steam_beautifier.exe` to the same folder
+          2. Run `steam_beautifier_config.exe` to configure
+          3. Run `steam_beautifier.exe` to sync and launch Steam
+
+          #### Steam Deck / Linux
+          1. Download `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` to the same folder
+          2. Make them executable: `chmod +x steam_beautifier steam_beautifier_config`
+          3. Run `./steam_beautifier_config` to configure
+          4. Run `./steam_beautifier` to sync and launch Steam
+          5. Optional: run `bash install_steambeautifier_linux.sh` to start it with your device
+          EOF
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Release v$VERSION" "$KIND" \
+            --notes-file notes.md --generate-notes \
+            dist/steam_beautifier.exe dist/steam_beautifier_config.exe \
+            release/linux/steam_beautifier release/linux/steam_beautifier_config \
+            release/linux/install_steambeautifier_linux.sh
