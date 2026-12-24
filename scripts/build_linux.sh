@@ -47,6 +47,7 @@ pyinstaller --onefile --name "steam_beautifier_config" \
   --hidden-import "rich" \
   --hidden-import "vdf" \
   --hidden-import "tkinter" \
+  --hidden-import "customtkinter" \
   src/configure.py
 
 # Create release directory

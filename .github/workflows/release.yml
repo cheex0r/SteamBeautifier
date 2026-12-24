@@ -134,6 +134,7 @@ jobs:
             --hidden-import "rich" `
             --hidden-import "vdf" `
             --hidden-import "tkinter" `
+            --hidden-import "customtkinter" `
             --hidden-import "pywin32" `
             --console `
             src/configure.py

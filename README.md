@@ -63,7 +63,7 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
    ```bash
    chmod +x steam_beautifier steam_beautifier_config
    ```
-3. Run `steam_beautifier_config` to configure (first time setup).
+3. Run `steam_beautifier_config` to configure (first time setup). The settings window fits the screen of the Steam Deck. If you prefer questions in the terminal, run `steam_beautifier_config --cli`.
 4. Run `steam_beautifier` to sync and launch Steam.
 5. Optional: to start it with your device, download `install_steambeautifier_linux.sh` to the same folder and run `bash install_steambeautifier_linux.sh`.
 
@@ -122,33 +122,36 @@ If you want to build the executable yourself, follow these steps:
 ## Usage
 Steam Beautifier is split into two executables:
 
-1.  **steam_beautifier_config.exe**: Run this first to configure your settings (Steam ID, API keys, Cloud sync, etc.).
+1.  **steam_beautifier_config.exe**: Run this first to configure your settings (Steam ID, API keys, Cloud sync, etc.). "Save and run now" then starts the sync right away. On Linux, the button is only there if you started the settings from a terminal, where you can see the progress.
 2.  **steam_beautifier.exe**: Run this to perform the actual sync and launch Steam. This is what you should set to run on startup.
 
 If you run `steam-beautifier.exe` without configuring it first, it will automatically launch the setup utility so you can configure it.
 
 ### Initial Configuration
 
-1. **General Settings**:
-   - **Remove "What's New" section**: Choose whether to hide the "What's New" section in your Steam Library for a cleaner look.
-   - **Start Steam Beautifier with PC**: Enable this option if you'd like *Steam Beautifier* to start automatically with your PC.
-   - **Update Steam Beautifier automatically**: See [Automatic Updates](#automatic-updates).
-   - **SteamID64**: Enter your SteamID64. (Use `*` if you want the configuration to apply to all users on this device.)
-   - **Launch Steam after running Steam Beautifier**: Decide if Steam should launch automatically after *Steam Beautifier* finishes its tasks.
-   - **Launch Steam in Big Picture Mode**: If launching Steam automatically, you can choose to start it in Big Picture mode.
+The settings window has four pages. The sidebar shows next to each page whether it is off, ready or still needs something.
 
-2. **Automatic Download Missing Cover Art Settings**:
-   - **Download missing grid art**: Enable this if you'd like *Steam Beautifier* to download missing cover (grid) art for games without default vertical images (600x900).
-   - **Steam API Key**: Required for downloading cover art. You can obtain your API key from the [Steam API Key page](https://steamcommunity.com/dev/apikey).
-   - **SteamGridDB API Key**: If you’d like additional art sources, provide your SteamGridDB API key. Obtain it from [SteamGridDB](https://www.steamgriddb.com/) (sign-up may be required).
+1. **Library**:
+   - **Hide the What's New shelf**: Removes the "What's New" section from your Steam Library for a cleaner look.
+   - **Steam accounts**: "All accounts" applies the settings to every Steam account on this device. With "Only some", enter the SteamID64 of each account, separated by commas.
 
-3. **Sync Custom Artwork Across Devices** (requires Dropbox):
-   - **Sync images across devices**: If you'd like your custom cover art to be synced across devices, enable this option.
-   - **Dropbox App Key**: Required for syncing artwork. Create a Dropbox app to obtain this key (see instructions below).
-   - **Dropbox App Secret**: Also needed for syncing. Retrieved when creating the Dropbox app.
-   - **Dropbox Access Code**: Generate this code to allow *Steam Beautifier* to access your Dropbox for syncing.
+2. **Cover art**:
+   - **Download missing cover art**: Downloads cover (grid) art for games without default vertical images (600x900).
+   - **Steam Web API key**: Required for downloading cover art. You can obtain your API key from the [Steam API Key page](https://steamcommunity.com/dev/apikey).
+   - **SteamGridDB API key**: Also required. Obtain it from [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api) (sign-up may be required).
+   - **Test keys** checks both keys before you save.
 
-   *Instructions for Dropbox setup*: You’ll need to set up a Dropbox app to allow *Steam Beautifier* to access your account for syncing. Follow the [Dropbox Developer Setup Guide](https://www.dropbox.com/developers/apps) to create an app and obtain your **App Key**, **App Secret**, and **Access Code**.
+3. **Sync** (Dropbox, Nextcloud or both):
+   - **Dropbox**: Create a Dropbox app in the [Dropbox App Console](https://www.dropbox.com/developers/apps) and enter its **App key** and **App secret**. Then press "Sign in to Dropbox", approve access in your browser, paste the **Access code** that Dropbox shows you, and press "Connect". If no browser opens, "Copy address" puts the address of the sign-in page in the clipboard.
+   - **Nextcloud**: Enter the server address, your user name (not the email address) and your password. "Test connection" checks them.
+
+4. **Startup and updates**:
+   - **Start with this computer**: Starts *Steam Beautifier* automatically with your PC (Windows). On Linux and Steam Deck, run `install_steambeautifier_linux.sh` instead.
+   - **Open Steam when finished**: Launches Steam after *Steam Beautifier* finishes its tasks.
+   - **Use Big Picture mode**: If launching Steam automatically, you can choose to start it in Big Picture mode.
+   - **Update automatically**: See [Automatic Updates](#automatic-updates).
+
+Every text field has a "Paste" button, which saves typing long keys with the on-screen keyboard of a Steam Deck.
 
 After completing this initial configuration, *Steam Beautifier* will save your settings and run automatically whenever it’s launched, applying your customizations and syncing any selected features.
 
@@ -192,5 +195,5 @@ With these features, *Steam Beautifier* helps you create a visually appealing, o
 ### "What's New" Removed
 ![Cleaned-Up Library](screenshots/library.png)
 
-### GUI Setup
-![GUI Setup](screenshots/gui.png)
+### Settings
+![Settings window](screenshots/gui.png)

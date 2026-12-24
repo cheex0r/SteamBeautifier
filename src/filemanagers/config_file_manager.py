@@ -4,7 +4,6 @@ import sys
 
 from config.config_prompt_cli import ConfigPromptCli
 from filemanagers.file_manager_base import FileManagerBase
-from steam.steam_directory_finder import is_steam_deck
 
 
 class ConfigFileManager(FileManagerBase):
@@ -20,6 +19,7 @@ class ConfigFileManager(FileManagerBase):
 
     def __init__(self):
         super().__init__(filename=self.FILE_NAME, encryption_fields=self.ENCRYPTED_FIELDS)
+        self.run_requested = False  # True if the user saved with "Save and run now"
 
 
     def load_or_create_preferences(self):
@@ -32,22 +32,19 @@ class ConfigFileManager(FileManagerBase):
         return config
 
 
-    def edit_preferences(self, use_gui=True):
+    def edit_preferences(self, use_gui=True, can_run=False):
+        """can_run lets the window offer "Save and run now". Afterwards, run_requested says whether the user chose it."""
+        self.run_requested = False
         current_config = self.load_or_create_preferences()
         schema = self._get_config_schema()
-        
-        # On Steam Deck, auto-switch to CLI mode since GUI is too tall
-        deck_mode = is_steam_deck()
-        if deck_mode:
-            use_gui = False
-            print("\n[Steam Deck Detected] Switching to CLI mode (GUI is too tall for screen)")
-        
+
         root = self._create_window() if use_gui else None
         if root:
             from config.config_prompt_gui import ConfigPromptGui
 
-            config_prompt = ConfigPromptGui(root, schema, current_config=current_config)
+            config_prompt = ConfigPromptGui(root, schema, current_config=current_config, can_run=can_run)
             user_config = config_prompt.get_config()
+            self.run_requested = config_prompt.run_requested
             root.destroy()
         else:
             config_prompt = ConfigPromptCli()
@@ -69,11 +66,12 @@ class ConfigFileManager(FileManagerBase):
         """Returns None where a window can't be shown: some Linux systems have no tkinter or no display."""
         try:
             import tkinter as tk
+            from config import config_prompt_gui
         except ImportError:
-            print("\ntkinter is not installed. Switching to CLI mode")
+            print("\ntkinter or customtkinter is not installed. Switching to CLI mode")
             return None
         try:
-            return tk.Tk()
+            return config_prompt_gui.create_root()
         except tk.TclError as e:
             print(f"\nCould not open a window ({e}). Switching to CLI mode")
             return None
