@@ -124,6 +124,19 @@ class TestGuiPrompt(unittest.TestCase):
         self.assertEqual(exchange.call_args.args[1], 'code')
         self.assertEqual(config['dropbox_refresh_token'], 'new')
 
+    def test_save_button_stays_visible_on_small_screens(self):
+        self.root.winfo_screenheight = lambda: 600
+        gui = ConfigPromptGui(self.root, load_schema())
+        self.root.deiconify()
+        self.root.update()
+        # Without the title bar and the taskbar
+        self.assertLessEqual(gui.save_button.winfo_y() + gui.save_button.winfo_height(), 500)
+        self.assertLessEqual(self.root.winfo_height(), 520)
+        canvas = self.root.winfo_children()[1]
+        self.assertLess(canvas.yview()[1], 1)
+        canvas.yview_moveto(1)
+        self.assertEqual(canvas.yview()[1], 1)
+
     def test_access_code_link_opens_dropbox(self):
         gui = ConfigPromptGui(self.root, load_schema(), dict(self.CURRENT))
         self.root.deiconify()

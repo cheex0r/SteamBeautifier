@@ -1,65 +1,52 @@
-# GitHub Releases Setup Guide
+# Releases
 
-This guide explains how to set up automated releases for SteamBeautifier.
+Devices with automatic updates install the latest GitHub release the next time the app runs. **Publishing a release therefore runs it on all of these devices.**
 
-## Prerequisites
+## Publishing a release
 
-1. **GitHub Personal Access Token (PAT)**
-   - Go to GitHub Settings → Developer settings → Personal access tokens
-   - Create a token with `repos` scope (full control of private repositories)
-   - Save the token somewhere secure
+1. Merge your changes into `main`.
+2. Go to GitHub → Actions → Release → Run workflow.
+3. Choose which part of the version number to increase, and click "Run workflow".
 
-2. **Add Token as Repository Secret**
-   - Go to your repository → Settings → Secrets and variables → Actions
-   - Click "New repository secret"
-   - Name: `GITHUB_TOKEN`
-   - Value: (your PAT)
+The workflow runs the tests, builds the executables, checks that they start, and only then publishes the release with all files. It needs no tokens or other setup.
 
-## Manual Release Workflow
+You don't need to edit `src/version.py`: the workflow puts the version number in the executables. The `0.0.0.dev0` in the repository marks your own builds, which never update themselves.
 
-1. **Update the version number** in `src/version.py`:
-   ```python
-   __version__ = "1.2.3"
-   ```
+## If a release is broken
 
-2. **Push your changes** to the `main` branch
+Publish a fixed one. Devices also look for it if the broken one crashes at the start. They only ever install a higher version number, so deleting the release only helps devices that haven't updated yet. If you delete one, keep its tag: the workflow counts up from the highest tag, so that the fixed release gets a new number.
 
-3. **Trigger the Release workflow**:
-   - Go to GitHub → Actions → Release → Run workflow
-   - Enter the version number (e.g., `1.2.3`)
-   - Click "Run workflow"
+For the same reason, don't create releases or tags with a version number by hand: devices never leave one that is too high.
 
-4. **GitHub will**:
-   - Build the Linux executables
-   - Create a GitHub Release
-   - Upload the executables
+## Trying a version first
 
-## Automated Version Bumping (Optional)
+Tick "Pre-release" when you run the workflow. Devices don't install it automatically, so download it by hand where you want to try it. If it works, edit the release on GitHub, untick "Set as a pre-release" and tick "Set as the latest release". Devices then install it.
 
-For fully automated versioning based on commit messages, you can use `semantic-release`:
+## What the updater relies on
 
-1. Install semantic-release:
-   ```bash
-   npm install -g semantic-release @semantic-release/github
-   ```
+- `/releases/latest` of the GitHub API, which leaves out drafts and pre-releases.
+- The names `steam_beautifier` and `steam_beautifier_config` (with `.exe` for Windows). Don't rename them.
+- The SHA-256 checksum that GitHub calculates for each file.
+- `--version`, which has to print the version number of the release and nothing else.
 
-2. Use commit messages that trigger version bumps:
-   - `release: x.y.z` - Creates release with version x.y.z
-   - `feat: ` - Increments minor version
-   - `fix: ` - Increments patch version
+## Dependencies
 
-## Current Setup
+The workflow only installs the exact files that are listed with their checksums in `packaging/requirements`. After you change `requirements.txt`, `requirements-windows.txt` or `packaging/requirements/build.in`, or to get newer versions of the indirect dependencies (add `--upgrade`), generate the lists again. The workflow stops if they don't fit.
 
-The current workflow uses `workflow_dispatch` which allows manual triggering with a version parameter. This gives you full control over when releases happen and what version number to use.
+```
+pip install uv
+uv pip compile --generate-hashes --python-version 3.12 --universal packaging/requirements/build.in -o packaging/requirements/build.txt
+uv pip compile --generate-hashes --python-version 3.12 --python-platform linux requirements.txt -o packaging/requirements/linux.txt
+uv pip compile --generate-hashes --python-version 3.12 --python-platform windows requirements-windows.txt -o packaging/requirements/windows.txt
+```
 
-## Release Assets
+## Security
 
-Releases include:
-- `steam_beautifier` - Main executable (35MB)
-- `steam_beautifier_config` - Config utility (35MB)
+The checksum protects against damaged and incomplete downloads, but anyone who can publish a release in this repository can run code on your devices. To protect it:
 
-## Notes
+- Use two-factor authentication or a passkey for your GitHub account.
+- Turn on Settings → General → Releases → "Enable release immutability", so that the files of a published release can't be replaced.
 
-- Linux executables are built on Ubuntu x86_64 (compatible with Steam Deck)
-- Executables include all dependencies (Python runtime, libraries)
-- Release tags follow semver format: `v1.2.3`
+## Linux
+
+The Linux executables need the glibc version of the system that builds them, or a newer one. Before you move the build to a newer Ubuntu, check that the Steam Deck has at least that version (`ldd --version`).

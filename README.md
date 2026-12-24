@@ -32,6 +32,7 @@ You can install and run Steam Beautifier in several ways, depending on your oper
 2. **Using the Standalone Windows Executable**:
    - Download the standalone `.exe` file from the [Releases](#) section.
    - Place the file in a desired directory and double-click to run. No installation required!
+   - Also download `steam_beautifier_config.exe` to the same directory to change the settings later.
 
 ### Python (Cross-platform)
 
@@ -64,6 +65,7 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
    ```
 3. Run `steam_beautifier_config` to configure (first time setup).
 4. Run `steam_beautifier` to sync and launch Steam.
+5. Optional: to start it with your device, download `install_steambeautifier_linux.sh` to the same folder and run `bash install_steambeautifier_linux.sh`.
 
 #### Option 2: Python Installation
 
@@ -112,6 +114,7 @@ If you want to build the executable yourself, follow these steps:
     ```
 
 4.  **Create Installer**:
+    - If the installed app should update itself, replace the two files in `dist` with the ones from the latest [release](https://github.com/cheex0r/SteamBeautifier/releases). Your own builds never update themselves.
     - Open `packaging/windows/steam_beautifier.iss` with Inno Setup Compiler.
     - Compile the script.
     - The installer will be generated in `packaging/windows/Output`.
@@ -129,6 +132,7 @@ If you run `steam-beautifier.exe` without configuring it first, it will automati
 1. **General Settings**:
    - **Remove "What's New" section**: Choose whether to hide the "What's New" section in your Steam Library for a cleaner look.
    - **Start Steam Beautifier with PC**: Enable this option if you'd like *Steam Beautifier* to start automatically with your PC.
+   - **Update Steam Beautifier automatically**: See [Automatic Updates](#automatic-updates).
    - **SteamID64**: Enter your SteamID64. (Use `*` if you want the configuration to apply to all users on this device.)
    - **Launch Steam after running Steam Beautifier**: Decide if Steam should launch automatically after *Steam Beautifier* finishes its tasks.
    - **Launch Steam in Big Picture Mode**: If launching Steam automatically, you can choose to start it in Big Picture mode.
@@ -148,6 +152,18 @@ If you run `steam-beautifier.exe` without configuring it first, it will automati
 
 After completing this initial configuration, *Steam Beautifier* will save your settings and run automatically whenever it’s launched, applying your customizations and syncing any selected features.
 
+### Automatic Updates
+
+Turn on **Update Steam Beautifier automatically** in the configuration. Whenever *Steam Beautifier* runs, it then looks for a newer [release](https://github.com/cheex0r/SteamBeautifier/releases), installs it and continues with the new version. If there is no network yet, or if the download takes too long, it tries again when it is done, and uses the new version the next time.
+
+- It updates `steam_beautifier` and, if it is in the same folder, `steam_beautifier_config`. Your settings stay as they are.
+- A download is only used if it matches the checksum that GitHub has for it and if it starts on your device. Otherwise the current version keeps running.
+- The folder must be writable without administrator rights. If the app is in `C:\Program Files`, uninstall it and move it to a folder of your own. On Windows, the drive also has to use NTFS, not exFAT or FAT32.
+- It waits until no other window of the app or its settings is open.
+- A version that doesn't start on your device, or can't be installed, is tried again after a few days.
+- This only works with the executables from a release. If you run the source code, use `git pull`. Executables that you build yourself don't update.
+- Versions up to 1.2.3 can't update themselves, so install the next one by hand.
+
 ## Features
 
 *Steam Beautifier* offers a range of features to enhance the appearance and functionality of your Steam library:
@@ -165,7 +181,7 @@ After completing this initial configuration, *Steam Beautifier* will save your s
    - The first time a device syncs, artwork that is already in the cloud replaces the local version. Generic art from SteamGridDB never replaces your own images.
    - Before the app replaces or removes one of your images, it keeps a copy in the `replaced_artwork` folder. It is in `%APPDATA%\Steam Beautifier` on Windows and `~/.config/SteamBeautifier` on Linux. You can delete copies that you don't need.
    - If Steam is reinstalled, all images are downloaded again.
-   - Use the same version of the app on all devices. Older ones bring removed images back.
+   - Use the same version of the app on all devices. Older ones bring removed images back. [Automatic updates](#automatic-updates) take care of this.
    - All rules are in [docs/sync-rules.md](docs/sync-rules.md).
    - If several non-Steam games have the same name, only the artwork of one of them is synced.
 

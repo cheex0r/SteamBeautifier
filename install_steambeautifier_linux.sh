@@ -7,16 +7,23 @@ if [ "$EUID" -eq 0 ]; then
     exit 1
 fi
 
+# Get the current directory
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+if [ -f "$SCRIPT_DIR/steam_beautifier" ]; then
+    # The standalone executable is next to this script. Browsers download it without this permission
+    chmod +x "$SCRIPT_DIR"/steam_beautifier*
+    START_COMMAND="\"$SCRIPT_DIR/steam_beautifier\""
+else
+    START_COMMAND="/usr/bin/env bash \"$SCRIPT_DIR/start_steambeautifier_linux.sh\""
+fi
+
 # Check this here too: the service would only report it in its log
-if command -v python3 > /dev/null && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+if [ ! -f "$SCRIPT_DIR/steam_beautifier" ] && command -v python3 > /dev/null && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
     echo "Steam Beautifier needs Python 3.11 or newer, but found: $(python3 --version 2>&1)"
     exit 1
 fi
 
-# Get the current directory
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-
-START_SCRIPT_PATH="$SCRIPT_DIR/start_steambeautifier_linux.sh"
 OLD_SERVICE_PATH="/etc/systemd/system/steambeautifier.service"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
@@ -39,7 +46,7 @@ After=graphical-session.target
 [Service]
 Type=oneshot
 WorkingDirectory=$SCRIPT_DIR
-ExecStart=/usr/bin/env bash "$START_SCRIPT_PATH"
+ExecStart=$START_COMMAND
 KillMode=process
 
 [Install]

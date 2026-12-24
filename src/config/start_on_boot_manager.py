@@ -8,7 +8,7 @@ def start_on_boot(start_on_boot=True):
     if os.name == 'nt':  # Windows
         _start_on_boot_windows(start_on_boot)
     elif start_on_boot and not os.path.exists(_get_linux_service_path()):
-        print("'Start on boot' only works on Windows. On Linux, run install_steambeautifier_linux.sh from the source code instead.")
+        print("'Start on boot' only works on Windows. On Linux, run install_steambeautifier_linux.sh instead.")
 
 
 def _get_linux_service_path():
