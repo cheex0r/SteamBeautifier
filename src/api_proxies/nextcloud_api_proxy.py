@@ -17,7 +17,8 @@ class NextcloudApiProxy:
         Args:
             base_url (str): The base URL of your Nextcloud instance 
                             (e.g., 'https://nextcloud.example.com').
-            username (str): The Nextcloud username (or email, if that's your login).
+            username (str): The Nextcloud username. Signing in also works with the email address, but the
+                            address of the files needs the username.
             password (str): The Nextcloud password.
         """
         self.base_url = base_url.strip().rstrip('/')
@@ -41,6 +42,21 @@ class NextcloudApiProxy:
         remote_path = remote_path.strip('/')
         encoded_folder = urllib.parse.quote(remote_path, safe='/')
         return f"{self.base_url}/remote.php/dav/files/{encoded_user}/{encoded_folder}"
+
+
+    def check_user_folder(self):
+        """
+        Raises if the folder with all files of the user can't be read. If it doesn't exist, every other
+        folder would look like it is empty.
+        """
+        response = self.session.request('PROPFIND', self._get_remote_url(''), headers={'Depth': '0'}, timeout=REQUEST_TIMEOUT)
+        if response.status_code == 404:
+            raise Exception("There are no files for this user name (404). Please check the user name and the URL in the "
+                            "configuration. The email address doesn't work as the user name.")
+        if response.status_code == 401:
+            raise Exception("Authentication failed (401). Check credentials.")
+        if response.status_code not in (200, 207):
+            raise Exception(f"Failed to check the user's folder: {response.status_code}")
 
 
     def ensure_remote_folder(self, remote_folder):

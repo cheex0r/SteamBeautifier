@@ -119,7 +119,8 @@ class TestSyncSelection(unittest.TestCase):
         config = {'dropbox_sync': False, 'download-images': False, **config}
         self.progress = MagicMock(tasks=[])
 
-        def make_manager(clouds, games, state, backup_folder):
+        def make_manager(clouds, games, state, backup_folder, games_with_covers):
+            self.assertEqual(games_with_covers, {'50'})
             self.manager = manager = MagicMock(had_errors=False, failed_artwork=set(), backups=[], unavailable=[],
                                                catalogs=[MagicMock(cloud=cloud) for cloud in clouds])
             self.clouds = [cloud.NAME for cloud in clouds]
@@ -133,6 +134,7 @@ class TestSyncSelection(unittest.TestCase):
         with patch.object(main, 'SteamGridSyncManager', side_effect=make_manager), \
              patch.object(main, 'DeviceStateFileManager', return_value=MagicMock(**{'load.return_value': {}})), \
              patch.object(main, 'get_grid_path', return_value='x'), patch.object(main, 'parse_shortcuts_vdf', return_value={}), \
+             patch.object(main, 'get_steam_games_with_vertical_grids', return_value={'50'}), \
              patch.object(main, 'download_missing_images', side_effect=art_error) as self.download_art:
             return main._run_task_for_user(config, 'x', STEAM_ID, self.progress)
 

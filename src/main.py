@@ -4,7 +4,7 @@ from filemanagers.config_file_manager import ConfigFileManager
 from config.start_on_boot_manager import start_on_boot
 from steam.launch_steam import launch_steam
 from steam.steam_directory_finder import get_grid_path, get_steam_ids
-from steam.steam_image_downloader import download_missing_images
+from steam.steam_image_downloader import download_missing_images, get_steam_games_with_vertical_grids
 from steam.steam_remove_whats_new import remove_whats_new
 from steam.steam_shortcuts_manager import parse_shortcuts_vdf
 from steam.steam_id import SteamId, parse_steam_ids
@@ -158,7 +158,8 @@ def _run_task_for_user(config, steam_path, steam_id: SteamId, progress):
 
     file_manager = DeviceStateFileManager(steam_id)
     clouds, has_incomplete_settings = _get_clouds(config, steam_id, progress.console)
-    sync = SteamGridSyncManager(clouds, non_steam_games, DeviceState(file_manager), file_manager.get_backup_folder())
+    sync = SteamGridSyncManager(clouds, non_steam_games, DeviceState(file_manager), file_manager.get_backup_folder(),
+                               get_steam_games_with_vertical_grids())
     if has_incomplete_settings:
         sync.mark_unavailable(DropboxManager.NAME)
 

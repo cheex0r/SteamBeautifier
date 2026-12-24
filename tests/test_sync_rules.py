@@ -1,12 +1,15 @@
 """Tests for each rule in docs/sync-rules.md."""
 import errno
 import hashlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from PIL import Image, PngImagePlugin
 
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
@@ -16,6 +19,13 @@ from cloud.steam_grid_sync_manager import ContentHash
 
 GAME_HASH = hashlib.sha256(b'Game').hexdigest()
 OTHER_GAME_HASH = hashlib.sha256(b'Other game').hexdigest()
+
+
+def make_unmarked_generic(**settings):
+    """Like the art that version 1.2.1 fetched, unless there are other settings."""
+    file = io.BytesIO()
+    Image.effect_noise((60, 90), 90).save(file, format='PNG', **settings)
+    return file.getvalue()
 
 
 class SyncTestCase(unittest.TestCase):
@@ -89,6 +99,19 @@ class TestLatestChoice(SyncTestCase):
         self.choose(self.device, b'A')
         self.sync(self.device, self.other)
         self.check(b'A')
+
+    def test_restored_server_does_not_change_when_an_image_was_chosen(self):
+        """Rule 13"""
+        third = self.make_device()
+        self.sync(third)
+        backup = self.cloud.save_state()
+        self.choose(self.other, b'B')
+        self.sync(self.other, third)
+        self.choose(self.other, b'A')
+        self.sync(self.other, self.device)
+        self.cloud.restore_state(backup)
+        self.sync(self.device, third, self.device)
+        self.check(b'A', self.device, third)
 
     def test_choosing_the_same_image_on_two_devices(self):
         self.choose(self.device, b'same')
@@ -263,6 +286,25 @@ class TestTimeOfAChoice(SyncTestCase):
         self.sync(self.device, self.other)
         self.check(b'by hand')
 
+    def test_image_put_into_the_cloud_folder_in_another_format(self):
+        """It can have an old date, just like the older images in other formats that aren't in use anymore."""
+        manifest = json.loads(self.cloud.manifest)
+        del manifest['leftovers']  # Like the manifest of an older version
+        self.cloud.manifest = json.dumps(manifest).encode()
+        self.cloud.put('steam/10p.webp', b'leftover from an older version', START - 50 * HOUR)
+        self.sync(self.device, self.other)
+        self.check_devices(b'A')
+        for number, extension in enumerate(('jpg', 'gif')):
+            self.cloud.put(f'steam/10p.{extension}', content := b'by hand %d' % number, START - 100 * HOUR)
+            self.sync(self.device, self.other, self.device)
+            self.check_devices(content)
+        self.choose(self.device, b'chosen last')
+        self.sync(self.device, self.other, self.device)
+        self.check_devices(b'chosen last')
+
+    def check_devices(self, content):
+        self.assertEqual((self.device.get('10p'), self.other.get('10p')), (content, content))
+
     def test_interrupted_upload_keeps_its_time(self):
         """The image arrives in the cloud, but the app is closed before it can write down when it was chosen."""
         for has_content_hashes in (False, True):
@@ -344,7 +386,8 @@ class TestDuringTheSync(SyncTestCase):
             return self.device.sync()
 
     def test_new_choice_is_never_overwritten(self):
-        for function in ('_scan_local_folder', 'download', '_replace_artwork', '_was_changed_during_sync', '_remove_outdated'):
+        for function in ('_scan_local_folder', 'download', '_replace_artwork', '_announce_download', '_was_changed_during_sync',
+                         '_keep_copy', '_remove_outdated'):
             for name in ('10p.png', '10p.jpg'):
                 with self.subTest(function=function, name=name):
                     self.setUp()
@@ -357,6 +400,32 @@ class TestDuringTheSync(SyncTestCase):
         self.sync_with('download', lambda: self.device.choose('10p.jpg', b'chosen during the sync'))
         self.sync(self.device, self.other)
         self.check(b'chosen during the sync')
+
+    def close_during_download(self):
+        with patch.object(steam_grid_sync_manager.SteamGridSyncManager, '_remember', side_effect=KeyboardInterrupt), \
+             self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        self.device.created['10p.png'] = self.clock.now  # When the app wrote the file
+        self.assertEqual(self.device.get('10p'), b'from the other device')
+
+    def test_download_is_not_a_new_choice_if_the_app_is_closed(self):
+        third = self.make_device()
+        self.choose(third, b'chosen last')
+        self.close_during_download()
+        self.sync(third, self.device, self.other)
+        self.check(b'chosen last', self.device, self.other, third)
+
+    def test_image_can_be_chosen_after_the_app_was_closed(self):
+        self.close_during_download()
+        self.choose(self.other, b'chosen first')
+        self.choose(self.device, b'from the other device')  # The same one again
+        self.sync(self.other, self.device, self.other)
+        self.check(b'from the other device')
+
+    def test_nothing_is_replaced_if_the_state_can_not_be_saved(self):
+        with patch.object(steam_grid_sync_manager.SteamGridSyncManager, '_announce_download', side_effect=OSError('full')):
+            self.assertTrue(self.sync().had_errors)
+        self.assertEqual(self.device.get('10p'), b'old')
 
     def test_choice_during_the_upload(self):
         self.device.sync()
@@ -400,22 +469,193 @@ class TestDuringTheSync(SyncTestCase):
 class TestUnknownImages(SyncTestCase):
     """Rules 7 and 8"""
 
-    def test_cloud_wins_and_the_local_image_is_kept(self):
-        self.choose(self.device, b'in the cloud')
-        self.sync()
+    def test_newer_image_in_the_cloud_wins_and_the_local_one_is_kept(self):
         self.choose(self.other, b'local', '10p.jpg')
-        self.sync(self.other)
+        self.choose(self.device, b'in the cloud')
+        self.sync(self.device, self.other)
         self.check(b'in the cloud')
         self.assertEqual(self.other.backups(), [b'local'])
 
-    def test_every_replaced_format_is_kept(self):
+    def test_newer_local_image_wins_and_the_one_from_the_cloud_is_kept(self):
+        for clock_error in (0, 100_000 * HOUR, -100_000 * HOUR):
+            for in_manifest in (True, False):
+                with self.subTest(clock_error=clock_error, in_manifest=in_manifest):
+                    self.setUp()
+                    new = self.make_device(clock_error=clock_error)
+                    self.choose(self.device, b'in the cloud')
+                    self.sync()
+                    if not in_manifest:  # Uploaded by an older version
+                        self.cloud.manifest = None
+                    self.choose(new, b'local', '10p.jpg')
+                    self.sync(new, self.device, self.other, new)
+                    self.check(b'local', self.device, self.other, new)
+                    self.assertEqual((new.backups(), self.device.backups()), ([b'in the cloud'], [b'in the cloud']))
+
+    def test_old_image_that_was_just_copied_to_the_device_does_not_win(self):
         self.choose(self.device, b'in the cloud')
         self.sync()
+        self.choose(self.other, b'copied', age=100 * HOUR)
+        self.sync(self.other)
+        self.check(b'in the cloud')
+        self.assertEqual(self.other.backups(), [b'copied'])
+
+    def test_first_upload_has_the_date_of_the_file(self):
+        """It doesn't matter which device is synced first."""
+        for first, second in ((self.device, self.other), (self.other, self.device)):
+            self.cloud.files, self.cloud.manifest = {}, None
+            first.saved_state = second.saved_state = '{}'
+            self.choose(self.other, b'newer', age=50 * HOUR)
+            self.choose(self.device, b'older', age=100 * HOUR)
+            self.sync(first, second, first)
+            self.check(b'newer')
+
+    def test_local_image_with_a_date_in_the_future(self):
+        self.choose(self.device, b'in the cloud')
+        self.sync()
+        self.choose(self.other, b'local', age=-1000 * HOUR)
+        self.sync(self.other)
+        self.choose(self.device, b'chosen later')
+        self.sync(self.device, self.other)
+        self.check(b'chosen later')
+
+    def test_custom_art_without_a_real_date_still_replaces_generic_art(self):
+        self.choose(self.device, b'custom', age=self.clock.now + HOUR - .5)  # 1970
+        self.sync()
+        self.choose(self.other, make_generic('10p'))
+        self.sync(self.other, self.device)
+        self.check(b'custom')
+
+    def test_local_image_only_wins_if_the_other_one_can_be_kept(self):
+        self.choose(self.device, b'in the cloud')
+        self.sync()
+        self.choose(self.other, b'local')
+        self.cloud.broken = {'steam/10p.png'}
+        self.assertTrue(self.sync(self.other).had_errors)
+        self.assertEqual((self.other.get('10p'), self.cloud.contents()), (b'local', {'steam/10p.png': b'in the cloud'}))
+        self.cloud.broken = set()
+        self.sync(self.other, self.device)
+        self.check(b'local')
+        self.assertEqual(self.other.backups(), [b'in the cloud'])
+
+    def test_images_from_every_cloud_are_kept(self):
+        second = MemoryCloud(self.clock, 'Dropbox', has_content_hashes=True)
+        device = self.make_device(self.cloud, second)
+        self.cloud.put('steam/10p.png', b'one')
+        self.clock.now += HOUR
+        second.put('steam/10p.jpg', b'two')
+        self.choose(device, b'local')
+        self.sync(device)
+        self.check(b'local', device)
+        self.assertEqual(device.backups(), [b'one', b'two'])
+
+    def test_art_that_older_versions_fetched_does_not_win(self):
+        info = PngImagePlugin.PngInfo()
+        info.add_text('Author', 'somebody')
+        for is_fetched, content in ((True, make_unmarked_generic()), (False, make_unmarked_generic(optimize=True)),
+                                    (False, make_unmarked_generic(pnginfo=info))):
+            for is_first in (True, False):  # Whether that device is synced first
+                with self.subTest(is_fetched=is_fetched, is_first=is_first):
+                    self.setUp()
+                    self.choose(self.device, b'custom')
+                    self.choose(self.other, content)
+                    self.sync(*((self.other, self.device, self.other) if is_first else (self.device, self.other, self.device)))
+                    self.check(b'custom' if is_fetched else content)
+
+    def test_art_that_older_versions_uploaded_does_not_win(self):
+        for is_by_hand in (False, True):  # An image that the user puts there is a choice, whatever it looks like
+            with self.subTest(is_by_hand=is_by_hand):
+                self.setUp()
+                self.choose(self.device, b'custom')
+                if is_by_hand:
+                    self.sync(self.device)
+                self.clock.now += HOUR
+                self.cloud.put('steam/10p.png', content := make_unmarked_generic())
+                self.sync(self.device, self.other)
+                self.check(content if is_by_hand else b'custom')
+
+    def test_art_that_older_versions_fetched_does_not_bring_removed_images_back(self):
+        self.choose(self.device, b'custom')
+        self.sync(self.device)
+        self.device.remove('10p')
+        self.sync(self.device)
+        self.choose(self.other, content := make_unmarked_generic())
+        self.sync(self.other, self.device, self.other)
+        self.check(None)
+        self.assertEqual(self.other.backups(), [content])
+
+        # Another device removes it while the sync of this one is running
+        third = self.make_device()
+        self.choose(third, make_unmarked_generic(), '20p.png')
+        def change(_):
+            self.choose(self.device, b'custom', '20p.png')
+            self.sync(self.device)
+            self.device.remove('20p')
+            self.sync(self.device)
+        third.sync(change)
+        self.sync(third, self.device)
+        self.check(None, self.device, third, artwork='20p')
+
+    def test_images_that_older_versions_never_fetched_are_choices(self):
+        self.device.games, self.other.games = ({game_id: {'CloudName': GAME_HASH}} for game_id in ('3000000001', '3000000002'))
+        self.choose(self.other, b'older', '3000000002p.png')
+        self.choose(self.other, b'older')
+        self.sync(self.other)
+        content = make_unmarked_generic()
+        self.choose(self.device, content, '3000000001p.png')
+        self.choose(self.device, content)
+        real = steam_grid_sync_manager.SteamGridSyncManager
+        with patch('sync_helpers.SteamGridSyncManager', lambda *args: real(*args, games_with_covers={'10'})):
+            self.sync(self.device)
+        self.assertEqual(self.device.files(), {'3000000001p.png': content, '10p.png': content})
+
+    def test_generic_art_does_not_replace_an_image_that_is_dated_1970_in_the_cloud(self):
+        self.cloud.put('steam/10p.png', b'custom', .5)
+        self.choose(self.device, make_generic('10p'))
+        self.sync(self.device, self.device)
+        self.check(b'custom', self.device)
+
+    def test_image_that_only_one_cloud_has_is_kept(self):
+        second = MemoryCloud(self.clock, 'Dropbox', has_content_hashes=True)
+        self.cloud.put('steam/10p.png', b'one')
+        self.clock.now += HOUR
+        second.put('steam/10p.png', b'two')
+        device = self.make_device(self.cloud, second)
+        self.sync(device)
+        self.check(b'two', device)
+        self.assertEqual(device.backups(), [b'one'])
+
+        self.cloud.put('steam/10p.png', b'by hand')
+        self.choose(device, b'three')
+        self.sync(device)
+        self.check(b'three', device)
+        self.assertEqual(device.backups(), [b'by hand', b'one'])  # The user replaced the other one on this device
+
+        self.cloud.put('steam/20p.webp', b'leftover', START - 50 * HOUR)
+        self.cloud.put('steam/20p.png', b'current')
+        self.cloud.manifest = None
+        device = self.make_device()
+        self.sync(device)
+        self.choose(device, b'in the format of the leftover', '20p.webp')
+        self.sync(device)
+        self.assertEqual(device.backups(), [b'leftover'])
+
+    def test_every_replaced_format_is_kept(self):
         self.other.write('10p.png', b'a')
         self.other.write('10p.jpg', b'b', HOUR)
-        self.sync(self.other)
+        self.choose(self.device, b'in the cloud')
+        self.sync(self.device, self.other)
         self.assertEqual(self.other.files(), {'10p.png': b'in the cloud'})
         self.assertEqual(self.other.backups(), [b'a', b'b'])
+
+    def test_older_format_is_not_a_new_choice(self):
+        self.choose(self.device, b'in the cloud')
+        self.sync()
+        self.clock.now += HOUR
+        self.other.write('10p.png', b'a')
+        self.other.write('10p.jpg', b'b', HOUR)
+        self.sync(self.other, self.device, self.other)
+        self.assertEqual((self.other.files(), self.device.files()), ({'10p.png': b'a'}, {'10p.png': b'a'}))
+        self.assertEqual(self.other.backups(), [b'b', b'in the cloud'])
 
     def test_only_the_newest_format_is_uploaded(self):
         self.device.write('10p.jpg', b'old', HOUR)
@@ -436,9 +676,10 @@ class TestUnknownImages(SyncTestCase):
 
     def test_held_back_while_a_cloud_is_unavailable(self):
         second = MemoryCloud(self.clock, 'Dropbox')
-        second.put('steam/10p.png', b'in the second cloud')
         device = self.make_device(self.cloud, second)
         device.choose('10p.png', b'unknown')
+        self.clock.now += HOUR
+        second.put('steam/10p.png', b'in the second cloud')
         second.is_offline = True
         manager = self.sync(device)
         self.assertEqual((self.cloud.files, manager.unavailable), ({}, ['Dropbox']))
@@ -446,6 +687,21 @@ class TestUnknownImages(SyncTestCase):
         second.is_offline = False
         self.sync(device)
         self.check(b'in the second cloud', device)
+
+    def test_newer_local_image_is_held_back_while_a_cloud_is_unavailable(self):
+        second = MemoryCloud(self.clock, 'Dropbox')
+        device = self.make_device(self.cloud, second)
+        self.cloud.put('steam/10p.png', b'older')
+        self.choose(device, b'local')
+        self.clock.now += HOUR
+        second.put('steam/10p.png', b'newer')
+        second.is_offline = True
+        self.sync(device)
+        self.assertEqual((device.get('10p'), self.cloud.contents()), (b'local', {'steam/10p.png': b'older'}))
+        second.is_offline = False
+        self.sync(device)
+        self.check(b'newer', device)
+        self.assertEqual(device.backups(), [b'local', b'older'])
 
     def test_known_choices_are_not_held_back(self):
         second = MemoryCloud(self.clock, 'Dropbox')
@@ -583,6 +839,52 @@ class TestRemovedImages(SyncTestCase):
         with patch.object(self.cloud, 'download', replace_first):
             self.sync()
         self.assertEqual(self.cloud.contents()['steam/10p.png'], b'just uploaded')
+
+    def test_app_is_closed_while_reinstalled_steam_gets_everything_back(self):
+        for name in self.names:
+            self.device.remove(name)
+        os.rmdir(self.device.folder)
+        real, downloads = steam_grid_sync_manager.SteamGridSyncManager._replace_artwork, iter(range(20))
+
+        def replace(*args):
+            if next(downloads, None) is None:
+                raise KeyboardInterrupt
+            return real(*args)
+
+        with patch.object(steam_grid_sync_manager.SteamGridSyncManager, '_replace_artwork', replace), \
+             self.assertRaises(KeyboardInterrupt):
+            self.sync()
+        self.assertEqual(len(self.device.files()), 20)
+        self.sync(self.device, self.other)
+        self.assertEqual((len(self.device.files()), len(self.other.files()), len(self.cloud.files)), (30, 30, 30))
+
+    def test_older_format_does_not_come_back_if_it_can_not_be_deleted(self):
+        self.cloud.put('steam/99p.webp', b'leftover from an older version', START - 50 * HOUR)
+        self.cloud.put('steam/99p.png', b'current')
+        self.cloud.manifest = None
+        self.sync(self.device, self.other)
+        self.device.remove('99p')
+        self.cloud.broken = {'steam/99p.webp'}
+        self.assertTrue(self.sync().had_errors)
+        self.cloud.broken = set()
+        self.sync(self.other, self.device)
+        self.check(None, artwork='99p')
+
+    def test_image_put_into_the_cloud_folder_after_a_removal(self):
+        self.device.remove('10p')
+        self.sync(self.device, self.other)
+        self.choose(self.device, b'other artwork', '99p.png')  # The list in the cloud forgets the deleted file now
+        self.sync()
+        self.cloud.put('steam/10p.png', b'by hand', START - 50 * HOUR)
+        self.sync(self.device, self.other)
+        self.assertEqual((self.device.get('10p'), self.other.get('10p')), (b'by hand', b'by hand'))
+
+    def test_removal_is_saved_even_if_an_upload_fails(self):
+        self.device.remove(self.names[0])
+        self.choose(self.device, b'new', '99p.png')
+        self.cloud.broken = {'steam/99p.png'}
+        self.assertNotIn('Could not update', self.sync().output)
+        self.assertNotIn(f'steam/{self.names[0]}.png', self.cloud.files)
 
     def test_reinstalled_steam_gets_everything_back(self):
         def remove(names):
@@ -745,7 +1047,7 @@ class TestProblems(SyncTestCase):
     def test_images_from_a_time_without_clouds_stay_unknown(self):
         device = self.make_device()
         device.clouds = []
-        self.choose(device, b'local')
+        self.choose(device, b'local', age=100 * HOUR)
         self.sync(device)
         device.clouds = [self.cloud]
         self.sync(device)
@@ -758,7 +1060,7 @@ class TestProblems(SyncTestCase):
         self.clock.now += 4 * HOUR
         self.sync(self.device, self.other)
         self.check(b'newer')
-        self.assertEqual(self.device.backups(), [b'A'])
+        self.assertEqual((self.device.backups(), self.other.backups()), ([b'A', b'older'], [b'A']))
 
         # The generic one looks newer until the app has read it
         self.other.clouds = [self.second]
@@ -869,7 +1171,7 @@ class TestProblems(SyncTestCase):
         self.choose(self.device, b'BB')
         self.sync()
         self.assertEqual(set(json.loads(self.cloud.manifest)), {
-            'steam/10p.png', f'shortcuts/{GAME_HASH}p.png', f'shortcuts/{GAME_HASH}_hero#image'})
+            'leftovers', 'steam/10p.png', f'shortcuts/{GAME_HASH}p.png', f'shortcuts/{GAME_HASH}_hero#image'})
 
 
 class TestNames(SyncTestCase):

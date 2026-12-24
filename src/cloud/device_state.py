@@ -14,6 +14,7 @@ class DeviceState:
         removed: True if it was removed
         stat: Size and date of the file, to notice changes without reading it
         seen: When this was still the image on this device. A change must have happened later.
+        incoming: {'hash', 'time', 'date'} of an image that the app is about to download, and the date of its file
         cloud_name: The name in the cloud. It changes if a shortcut is renamed.
         legacy: True if it comes from an older version of the app
     """

@@ -35,6 +35,8 @@ class WebDavHandler(http.server.BaseHTTPRequestHandler):
         server.requests.append((self.command, path))
         if self.command in server.broken:
             return self.respond(503)
+        if self.path.startswith('/remote.php/dav/files/email/'):
+            return self.respond(409 if self.command in ('PUT', 'MKCOL') else 404)  # Can sign in, but has no files
         if not self.path.startswith(PREFIX) or not self.headers.get('Authorization'):
             return self.respond(401)
 
@@ -101,8 +103,8 @@ class TestNextcloudSync(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.device, self.other = (Device(os.path.join(folder.name, name), self.clock, []) for name in ('device', 'other'))
 
-    def sync(self, device):
-        proxy = NextcloudApiProxy(f'http://127.0.0.1:{self.server.server_port}/', 'me@home', 'password')
+    def sync(self, device, user='me@home'):
+        proxy = NextcloudApiProxy(f'http://127.0.0.1:{self.server.server_port}/', user, 'password')
         self.addCleanup(proxy.session.close)
         device.clouds = [NextcloudManager(proxy, '/Steam Beautifier/1/')]
         self.server.requests.clear()
@@ -138,7 +140,7 @@ class TestNextcloudSync(unittest.TestCase):
                 self.sync(device)
             self.assertEqual(self.count_requests('PUT', 'MKCOL', 'DELETE'), 0)
             self.assertEqual(self.count_requests('GET'), 2)  # The manifest
-            self.assertEqual(self.count_requests('PROPFIND'), 4)
+            self.assertEqual(self.count_requests('PROPFIND'), 6)
 
     def test_failed_transfers_are_reported_and_tried_again(self):
         self.device.write('10p.png', b'image')
@@ -156,6 +158,22 @@ class TestNextcloudSync(unittest.TestCase):
 
         self.server.broken = {'GET'}  # The manifest can't be read
         self.assertEqual(self.sync(self.other).unavailable, ['Nextcloud'])
+
+    def test_nothing_to_sync_is_no_error(self):
+        for _ in range(2):
+            self.assertFalse(self.sync(self.device).had_errors)
+        self.assertEqual(self.count_requests('PUT', 'MKCOL'), 0)
+
+    def test_wrong_user_name_is_not_an_empty_cloud(self):
+        self.device.write('10p.png', b'image')
+        for user, message in (('email', 'check the user name'), ('stranger', 'Authentication failed')):
+            manager = self.sync(self.device, user)
+            self.assertEqual(manager.unavailable, ['Nextcloud'])
+            self.assertIn(message, manager.output)
+            self.assertEqual(self.device.saved_state, '{}')  # Nothing was recorded
+            self.assertEqual(self.count_requests('PUT', 'MKCOL'), 0)
+        self.assertFalse(self.sync(self.device).had_errors)
+        self.assertEqual(self.server.files['Steam Beautifier/1/SteamGridSync/10p.png'][0], b'image')
 
     def test_clock_of_the_server_is_used(self):
         self.server.clock_offset = 10 * HOUR

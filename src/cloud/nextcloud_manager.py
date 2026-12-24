@@ -33,7 +33,8 @@ class NextcloudManager:
 
 
     def connect(self):
-        pass  # Each request is authenticated
+        """Raises if the user name or password is wrong."""
+        self.api_proxy.check_user_folder()
 
 
     def list_files(self, folder):

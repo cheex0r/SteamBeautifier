@@ -13,6 +13,7 @@ Set SYNC_TEST_RUNS to try more histories than the default, and SYNC_TEST_SEED to
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import random
 import shutil
@@ -52,7 +53,7 @@ class HistoryDevice(Device):
         make_link(os.path.join(folder, str(number)), os.path.join(folder, f'{number}_link'))
         self.folders = [self.folder, os.path.join(folder, f'{number}_link', 'grid')]
         self.number = number
-        self.pending = {}  # {name: (time, content), or None if it was removed} since the last sync
+        self.pending = {}  # {name: (time, content, date of the file), or None if it was removed} since the last sync
 
     def has(self, name):
         return name not in SHORTCUT_ARTWORK or name.startswith(self.shortcut)
@@ -69,7 +70,8 @@ class HistoryDevice(Device):
         for file in os.listdir(self.folder):
             if file.startswith(self.shortcut_id):
                 path = os.path.join(self.folder, file)
-                self.pending[new] = max(os.path.getmtime(path), self.get_creation_time(path)) - self.clock_error, self.get(new)
+                modified = os.path.getmtime(path) - self.clock_error
+                self.pending[new] = modified, self.get(new), modified
 
     def choose(self, name, content, **kwargs):
         super().choose(self.get_name(name), content, **kwargs)
@@ -132,7 +134,7 @@ class History:
         # Either the date or the creation time of the file shows when it was chosen
         ages = {self.random.choice(['age', 'created_age']): self.random.choice([0, HOUR, 5 * HOUR, 5000 * HOUR])}
         device.choose(f"{name}.{self.random.choice(['png', 'jpg', 'PNG'])}", content, **ages)
-        device.pending[name] = self.clock.now, content
+        device.pending[name] = self.clock.now, content, self.clock.now - ages.get('age', 0)
         self.log.append((self.clock.now, device.number, 'chooses', name, content, ages))
 
     def remove(self, device, name):
@@ -157,15 +159,19 @@ class History:
             known, _ = device.get_known(name)
             time = self.note_known(name, known)
             if change:
-                time, content = change
+                time, content, modified = change
                 if known and not known.is_removed and known.hash == ContentHash.of_bytes(content):
                     continue  # It is the same image again, or the last sync already noticed this choice
-                if known is None and self.is_only_generic(name):
-                    known = Choice(GENERIC_TIME, None)
-                if known is None:
-                    if self.choices[name] and max(self.choices[name])[1] == content or self.get_winner(name) is not None:
-                        continue  # Rule 7: the cloud wins, also if exactly this image was removed
-                    time = max([time, *(t + TIME_STEP for t, _ in self.choices[name])])
+                if known is None:  # Rule 7
+                    time = modified
+                    if self.choices[name]:
+                        latest, latest_content = max(self.choices[name])
+                        if latest_content == content:
+                            continue  # The same image, also if it was removed
+                        if self.get_winner(name) is None or self.is_only_generic(name):
+                            time = max(time, latest + TIME_STEP)
+                        elif time <= latest:
+                            continue  # The cloud has a newer one
                 self.choices[name].append((time, content))
                 committed.append((name, change, time, False))
             elif known and time not in self.removed[name]:
@@ -301,7 +307,7 @@ class History:
                 else:
                     content = self.make_content(name, can_repeat=False)
                     device.choose(f'{name}.png', content)
-                    device.pending[name] = self.clock.now, content
+                    device.pending[name] = self.clock.now, content, self.clock.now
                     self.log.append((self.clock.now, device.number, f'chooses during the sync, before {function}', name, content))
             return real(manager, *args)
 
@@ -392,8 +398,10 @@ class History:
     def get_current(cloud, name):
         for shortcut, cloud_name in CLOUD_NAMES.items():
             name = name.replace(shortcut, cloud_name)
-        files = [file for path, file in cloud.files.items() if path.split('/')[1].split('.')[0] == name]
-        return max(files, key=lambda file: file[1])[0] if files else None
+        # An older choice can have been uploaded later, in another format
+        manifest = json.loads(cloud.manifest or '{}')
+        paths = [path for path in cloud.files if path.split('/')[1].split('.')[0] == name]
+        return cloud.files[max(paths, key=lambda path: manifest.get(path, {}).get('timestamp', 0))][0] if paths else None
 
 
 class TestStrictHistories(unittest.TestCase):
