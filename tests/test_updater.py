@@ -527,8 +527,11 @@ class TestRealProcesses(unittest.TestCase):
 
     def test_finds_running_executables(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, 'my app.exe')
-            shutil.copy(shutil.which('ping' if os.name == 'nt' else 'sleep'), path)
+            os.mkdir(os.path.join(folder, 'my app'))
+            # Keep the name: on newer Ubuntu versions, one program contains all of these tools and checks what it is called
+            tool = 'ping.exe' if os.name == 'nt' else 'sleep'
+            path = os.path.join(folder, 'my app', tool)
+            shutil.copy(shutil.which(tool), path)
             self.assertFalse(is_running_elsewhere([path]))
             process = subprocess.Popen([path, '-n', '30', '127.0.0.1'] if os.name == 'nt' else [path, '30'], stdout=subprocess.DEVNULL)
             try:
