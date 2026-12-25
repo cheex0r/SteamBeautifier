@@ -818,6 +818,8 @@ class ConfigPromptGui:
 
 
     def get_config(self):
+        # Later than customtkinter, which hides and shows the window once as it starts
+        self.root.after(300, self._bring_to_front)
         self.root.mainloop()
 
         # If the window was closed without saving, final_config is None
@@ -830,6 +832,19 @@ class ConfigPromptGui:
         if refresh_token:
             config['dropbox_refresh_token'] = refresh_token
         return config
+
+
+    def _bring_to_front(self):
+        """
+        The settings app hides its console as it starts, see console_window. Windows then hands the foreground to
+        another program, so this window would open behind it, or without the keyboard.
+        """
+        if not IS_WINDOWS or self.root.state() == 'withdrawn':
+            return
+        self.root.lift()
+        self.root.attributes('-topmost', True)  # Also works where the app may not take the foreground itself
+        self.root.after(200, lambda: self.root.attributes('-topmost', False))
+        self.root.focus_force()
 
 
     def _place_window(self):

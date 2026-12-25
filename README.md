@@ -115,7 +115,7 @@ If you want to build the executable yourself, follow these steps:
     ```powershell
     python packaging/windows/version_info.py build/version_info
     pyinstaller --noconfirm --onefile --name "steam_beautifier" --icon "assets/steam_beautifier.ico" --version-file "build/version_info/steam_beautifier.txt" --add-data "config_schema.json;." --add-data "assets;assets"  "src/main.py"
-    pyinstaller --noconfirm --onefile --name "steam_beautifier_config" --icon "assets/steam_beautifier_config.ico" --version-file "build/version_info/steam_beautifier_config.txt" --add-data "config_schema.json;." --add-data "assets;assets"  "src/configure.py"
+    pyinstaller --noconfirm --onefile --name "steam_beautifier_config" --hide-console "hide-early" --icon "assets/steam_beautifier_config.ico" --version-file "build/version_info/steam_beautifier_config.txt" --add-data "config_schema.json;." --add-data "assets;assets"  "src/configure.py"
     ```
     The first command writes what Windows shows in the properties of the two files.
 
@@ -129,7 +129,7 @@ If you want to build the executable yourself, follow these steps:
 ## Usage
 Steam Beautifier is split into two executables:
 
-1.  **steam_beautifier_config.exe**: Run this first to configure your settings (Steam ID, API keys, Cloud sync, etc.). "Save and run now" then starts the sync right away. On Linux, the button is only there if you started the settings from a terminal, where you can see the progress.
+1.  **steam_beautifier_config.exe**: Run this first to configure your settings (Steam ID, API keys, Cloud sync, etc.). "Save and run now" then starts the sync right away. On Windows, the settings have no console window of their own if you start them from the Start menu or with a double-click (Windows Terminal keeps a minimized window in the taskbar), and the sync then opens in its own window. On Linux, the button is only there if you started the settings from a terminal, where you can see the progress.
 2.  **steam_beautifier.exe**: Run this to perform the actual sync and launch Steam. This is what you should set to run on startup.
 
 If you run `steam-beautifier.exe` without configuring it first, it will automatically launch the setup utility so you can configure it.

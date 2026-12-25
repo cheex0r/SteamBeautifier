@@ -90,8 +90,9 @@ class TestWindowFallback(unittest.TestCase):
     @unittest.skipIf(tk is None, "tkinter is not installed")
     def test_uses_cli_without_a_display(self):
         with patch.object(config_prompt_gui, 'create_root', side_effect=tk.TclError('no display')), \
-             contextlib.redirect_stdout(io.StringIO()):
+             patch('console_window.show') as show_console, contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(ConfigFileManager._create_window())
+        show_console.assert_called_once()  # The questions would be invisible otherwise
 
 
 class TestSettingsApp(unittest.TestCase):
@@ -101,6 +102,7 @@ class TestSettingsApp(unittest.TestCase):
              patch.object(updater, 'get_main_app', return_value=main_app), \
              patch.object(updater, 'start_main_app', side_effect=start_error) as start, \
              patch.object(configure, '_has_terminal', return_value=has_terminal), contextlib.redirect_stdout(output), \
+             patch.object(configure.console_window, 'show') as self.show_console, \
              patch('builtins.input', side_effect=EOFError) as self.wait:
             manager.return_value.edit_preferences.return_value = {'auto_update': False}
             manager.return_value.run_requested = run_requested
@@ -112,6 +114,7 @@ class TestSettingsApp(unittest.TestCase):
         options, start = self.run_app()
         self.assertEqual(options, {'use_gui': True, 'can_run': True})
         start.assert_not_called()
+        self.show_console.assert_not_called()  # On Windows it is hidden, so that only the window is there
 
     def test_save_and_run_starts_the_app(self):
         _, start = self.run_app(run_requested=True)
@@ -119,6 +122,8 @@ class TestSettingsApp(unittest.TestCase):
 
     def test_cli_option_asks_in_the_terminal(self):
         self.assertFalse(self.run_app(['--cli'])[0]['use_gui'])
+        # A shortcut with --cli has no terminal of its own to ask in
+        self.show_console.assert_called_once()
 
     def test_cannot_run_without_the_main_app(self):
         self.assertFalse(self.run_app(main_app=None)[0]['can_run'])
@@ -134,9 +139,46 @@ class TestSettingsApp(unittest.TestCase):
         self.assertIn('Permission denied', self.output)
         # The terminal would close with the app, before anyone can read that
         self.wait.assert_called_once()
+        self.show_console.assert_called_once()
 
     def test_app_that_starts_does_not_wait(self):
         self.run_app(run_requested=True)
+        self.wait.assert_not_called()
+
+    def test_app_gets_its_own_console_if_the_one_of_the_settings_is_hidden(self):
+        # Otherwise nobody would see its progress. From a terminal, it stays in that terminal
+        for is_hidden, expected in ((True, 16), (False, 0)):
+            with patch.object(updater, 'is_packaged', return_value=True), patch.object(updater.subprocess, 'Popen') as start, \
+                 patch.object(updater.subprocess, 'CREATE_NEW_CONSOLE', 16, create=True), \
+                 patch.object(updater.console_window, 'is_hidden', return_value=is_hidden):
+                updater.start_main_app(['app'])
+            self.assertEqual(start.call_args.args[0], ['app'])
+            self.assertEqual(start.call_args.kwargs['creationflags'], expected)
+
+    def crash(self, is_hidden):
+        with patch.object(configure, 'ConfigFileManager') as manager, patch.object(sys, 'argv', ['app']), \
+             patch.object(configure.console_window, 'is_hidden', return_value=is_hidden), \
+             patch.object(configure.console_window, 'show') as self.show_console, \
+             patch('builtins.input', side_effect=EOFError) as self.wait, contextlib.redirect_stderr(io.StringIO()) as errors:
+            manager.return_value.edit_preferences.side_effect = PermissionError('read-only')
+            try:
+                configure.main()
+            finally:
+                self.errors = errors.getvalue()
+
+    def test_error_is_shown_if_the_console_was_hidden(self):
+        # The window is gone by then, and nobody would know that nothing was saved
+        with self.assertRaises(SystemExit) as stopped:
+            self.crash(is_hidden=True)
+        self.assertEqual(stopped.exception.code, 1)
+        self.show_console.assert_called_once()
+        self.assertIn('PermissionError: read-only', self.errors)
+        self.wait.assert_called_once()  # The console closes with the app
+
+    def test_error_in_a_terminal_is_left_to_it(self):
+        with self.assertRaisesRegex(PermissionError, 'read-only'):
+            self.crash(is_hidden=False)
+        self.show_console.assert_not_called()
         self.wait.assert_not_called()
 
     def test_source_code_runs_main(self):
@@ -469,6 +511,21 @@ class TestGuiPrompt(unittest.TestCase):
             with patch.object(ctk, 'set_widget_scaling') as set_scaling:
                 self.addCleanup(self.close, config_prompt_gui.create_root())
             set_scaling.assert_not_called()
+
+    def test_window_comes_to_the_front_on_windows(self):
+        # Its console is hidden as the app starts, and Windows then puts another program in front
+        gui = self.create()
+        with patch.object(config_prompt_gui, 'IS_WINDOWS', True):
+            gui._bring_to_front()
+            self.assertFalse(self.root.attributes('-topmost'))  # Not while it is hidden, as in these tests
+            self.root.deiconify()
+            self.root.update()
+            gui._bring_to_front()
+            self.assertTrue(self.root.attributes('-topmost'))
+        with patch.object(config_prompt_gui, 'IS_WINDOWS', False):
+            self.root.attributes('-topmost', False)
+            gui._bring_to_front()
+            self.assertFalse(self.root.attributes('-topmost'))
 
     def test_clicks(self):
         gui = self.create()

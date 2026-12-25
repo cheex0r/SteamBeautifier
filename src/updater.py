@@ -16,6 +16,7 @@ import time
 
 import requests
 
+import console_window
 from api_proxies.constants import REQUEST_TIMEOUT
 from filemanagers.file_manager_base import FileManagerBase
 from filemanagers.process_lock import ProcessLock
@@ -62,9 +63,13 @@ def get_main_app():
 
 
 def start_main_app(command):
-    """Doesn't wait for it. It shares the terminal of this app, which stays open until both are done. Raises OSError."""
+    """
+    Doesn't wait for it. It shares the terminal of this app, which stays open until both are done. If this app has
+    hidden its console, it gets one of its own, where its progress can be seen. Raises OSError.
+    """
     if is_packaged():
-        subprocess.Popen(command, env=_get_clean_environment())
+        subprocess.Popen(command, env=_get_clean_environment(),
+                         creationflags=subprocess.CREATE_NEW_CONSOLE if console_window.is_hidden() else 0)
     else:
         subprocess.Popen(command, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
