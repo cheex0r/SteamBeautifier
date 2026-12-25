@@ -56,7 +56,10 @@ def launch_steam_linux(is_bigpicture=False):
 
     # Launch Steam using subprocess
     try:
-        subprocess.Popen(args)
+        # In its own session: a terminal that closes with this app would take Steam with it.
+        # Without the terminal: Steam writes a lot, which would hide what this app reports
+        subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
         # print("Steam launched successfully")
     except Exception as e:
         print("An error occurred while launching Steam:", e)

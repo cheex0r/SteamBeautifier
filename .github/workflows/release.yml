@@ -112,8 +112,10 @@ jobs:
 
       - name: Build Windows executables
         run: |
+          python packaging/windows/version_info.py build/version_info
           pyinstaller --onefile --name "steam_beautifier" `
             --icon "assets/steam_beautifier.ico" `
+            --version-file "build/version_info/steam_beautifier.txt" `
             --add-data "config_schema.json;." `
             --add-data "assets;assets" `
             --hidden-import "cryptography" `
@@ -129,6 +131,7 @@ jobs:
             
           pyinstaller --onefile --name "steam_beautifier_config" `
             --icon "assets/steam_beautifier_config.ico" `
+            --version-file "build/version_info/steam_beautifier_config.txt" `
             --add-data "config_schema.json;." `
             --add-data "assets;assets" `
             --hidden-import "cryptography" `
@@ -148,6 +151,25 @@ jobs:
           foreach ($name in "steam_beautifier", "steam_beautifier_config") {
             $version = & "dist/$name.exe" --version
             if ($version -ne "${{ needs.version.outputs.version }}") { throw "$name reports '$version'" }
+          }
+
+      # Inno Setup is part of the Windows images of GitHub
+      - name: Build the installer
+        run: |
+          $compiler = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $compiler) { $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $compiler "/O$PWD\dist" packaging\windows\steam_beautifier.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup ended with code $LASTEXITCODE" }
+
+      - name: Check that the installer works
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP "installed"
+          $setup = Start-Process "dist/Setup_SteamBeautifier.exe" -Wait -PassThru `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$folder`""
+          if ($setup.ExitCode -ne 0) { throw "The installer ended with code $($setup.ExitCode)" }
+          foreach ($name in "steam_beautifier", "steam_beautifier_config") {
+            $version = & "$folder/$name.exe" --version
+            if ($version -ne "${{ needs.version.outputs.version }}") { throw "The installed $name reports '$version'" }
           }
 
       - name: Upload Windows executables
@@ -196,6 +218,20 @@ jobs:
           done
           cp install_steambeautifier_linux.sh release/linux/
 
+      # Unlike the single files, the package keeps the permission to run them, so this doesn't set it first
+      - name: Check the package
+        run: |
+          tar -xzf release/linux/steam_beautifier_linux.tar.gz -C "$RUNNER_TEMP"
+          for name in steam_beautifier steam_beautifier_config; do
+            version=$("$RUNNER_TEMP/SteamBeautifier/$name" --version)
+            [ "$version" = "${{ needs.version.outputs.version }}" ] || { echo "$name in the package reports '$version'"; exit 1; }
+          done
+          XDG_DATA_HOME="$RUNNER_TEMP/data" bash "$RUNNER_TEMP/SteamBeautifier/install_steambeautifier_linux.sh" --no-autostart
+          for entry in steam-beautifier steam-beautifier-settings; do
+            icon=$(sed -n 's/^Icon=//p' "$RUNNER_TEMP/data/applications/$entry.desktop")
+            [ -f "$icon" ] || { echo "$entry has no icon in the app menu"; exit 1; }
+          done
+
       - name: Upload Linux executables
         uses: actions/upload-artifact@v4
         with:
@@ -241,19 +277,21 @@ jobs:
 
           ### Installation
           #### Windows
-          1. Download `steam_beautifier_config.exe` and `steam_beautifier.exe` to the same folder
-          2. Run `steam_beautifier_config.exe` to configure
-          3. Run `steam_beautifier.exe` to sync and launch Steam
+          Download and run `Setup_SteamBeautifier.exe`. It needs no administrator rights, and adds Steam Beautifier and its settings to the Start menu.
+
+          Without installing: download `steam_beautifier.exe` and `steam_beautifier_config.exe` to the same folder, and run `steam_beautifier.exe`.
 
           #### Steam Deck / Linux
-          1. Download `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` to the same folder
-          2. Make them executable: `chmod +x steam_beautifier steam_beautifier_config`
-          3. Run `./steam_beautifier_config` to configure
-          4. Run `./steam_beautifier` to sync and launch Steam
-          5. Optional: run `bash install_steambeautifier_linux.sh` to start it with your device
+          1. Download `steam_beautifier_linux.tar.gz` and extract it where the app should stay, for example in your home folder
+          2. Run `steam_beautifier_config` in the `SteamBeautifier` folder to configure
+          3. Run `steam_beautifier` to sync and launch Steam
+          4. Optional: run `bash install_steambeautifier_linux.sh` to add it to the app menu and to start it with your device
+
+          The files `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` are the same as in the package. Automatic updates download them.
           EOF
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Release v$VERSION" "$KIND" \
             --notes-file notes.md --generate-notes \
-            dist/steam_beautifier.exe dist/steam_beautifier_config.exe \
+            dist/Setup_SteamBeautifier.exe dist/steam_beautifier.exe dist/steam_beautifier_config.exe \
+            release/linux/steam_beautifier_linux.tar.gz \
             release/linux/steam_beautifier release/linux/steam_beautifier_config \
             release/linux/install_steambeautifier_linux.sh

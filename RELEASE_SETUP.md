@@ -22,10 +22,20 @@ For the same reason, don't create releases or tags with a version number by hand
 
 Tick "Pre-release" when you run the workflow. Devices don't install it automatically, so download it by hand where you want to try it. If it works, edit the release on GitHub, untick "Set as a pre-release" and tick "Set as the latest release". Devices then install it.
 
+## What a release contains
+
+- `Setup_SteamBeautifier.exe`: the Windows installer, made by Inno Setup from `packaging/windows/steam_beautifier.iss`. Inno Setup is part of the Windows systems that GitHub runs the workflow on.
+- `steam_beautifier_linux.tar.gz`: both Linux executables, their icons and `install_steambeautifier_linux.sh`. `scripts/build_linux.sh` creates it.
+- The executables as single files. The updater downloads these, and people can use them without installing.
+
+The workflow installs the installer and unpacks the package, and checks that the apps in them start.
+
+The files are not signed, so Windows warns about them the first time.
+
 ## What the updater relies on
 
 - `/releases/latest` of the GitHub API, which leaves out drafts and pre-releases.
-- The names `steam_beautifier` and `steam_beautifier_config` (with `.exe` for Windows). Don't rename them.
+- The names `steam_beautifier` and `steam_beautifier_config` (with `.exe` for Windows). Don't rename them. It ignores the other files of a release.
 - The SHA-256 checksum that GitHub calculates for each file.
 - `--version`, which has to print the version number of the release and nothing else.
 
