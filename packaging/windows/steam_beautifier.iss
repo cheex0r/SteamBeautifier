@@ -5,6 +5,16 @@
 AppId={{3a7441d1-22be-49f6-b612-b34b2b8bae26}}
 AppName=Steam Beautifier
 AppVersion={#AppVersion}
+AppPublisherURL=https://github.com/cheex0r/SteamBeautifier
+AppSupportURL=https://github.com/cheex0r/SteamBeautifier/issues
+AppUpdatesURL=https://github.com/cheex0r/SteamBeautifier/releases
+VersionInfoProductName=Steam Beautifier
+VersionInfoDescription=Steam Beautifier Setup
+; Only numbers are allowed here, so not the 0.0.0.dev0 of your own builds
+#if Pos("dev", AppVersion) == 0
+VersionInfoVersion={#AppVersion}
+#endif
+WizardStyle=modern
 UsePreviousAppDir=yes
 DirExistsWarning=no
 ; Without administrator rights, so that the app can update itself in its folder
@@ -21,8 +31,9 @@ AllowNoIcons=yes
 AlwaysRestart=no
 
 [Files]
-Source: "..\..\dist\steam_beautifier.exe"; DestDir: "{app}"
-Source: "..\..\dist\steam_beautifier_config.exe"; DestDir: "{app}"
+; Always replaced: Setup would keep a file that has the same version number, like every build of your own
+Source: "..\..\dist\steam_beautifier.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\steam_beautifier_config.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked

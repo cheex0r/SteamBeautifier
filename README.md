@@ -24,19 +24,21 @@ You can install and run Steam Beautifier in several ways, depending on your oper
 
 ### Windows
 
-1. **Using the Windows Installer**:
-   - Download the latest Windows installer `.exe` file from the [Releases](#) section.
-   - Run the installer and follow the on-screen instructions.
-   - Once installed, launch *Steam Beautifier* from the Start menu.
+1. **Using the Windows Installer** (recommended):
+   - Download `Setup_SteamBeautifier.exe` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest).
+   - Run it and follow the on-screen instructions. It needs no administrator rights.
+   - Once installed, launch *Steam Beautifier* or *Steam Beautifier Configuration* from the Start menu.
 
-2. **Using the Standalone Windows Executable**:
-   - Download the standalone `.exe` file from the [Releases](#) section.
-   - Place the file in a desired directory and double-click to run. No installation required!
-   - Also download `steam_beautifier_config.exe` to the same directory to change the settings later.
+2. **Using the Standalone Windows Executables**:
+   - Download `steam_beautifier.exe` and `steam_beautifier_config.exe` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest) to the same folder.
+   - Double-click `steam_beautifier.exe` to run. No installation required!
+   - `steam_beautifier_config.exe` changes the settings later.
+
+The files are not signed, so Windows may show "Windows protected your PC" the first time. Choose "More info" and then "Run anyway".
 
 ### Python (Cross-platform)
 
-If you prefer to run *Steam Beautifier* directly as a Python app, make sure you have Python installed (version 3.10 or higher recommended). Then, follow these steps:
+If you prefer to run *Steam Beautifier* directly as a Python app, make sure you have Python installed (version 3.11 or newer). Then, follow these steps:
 
 1. **Clone or download the repository**:
    ```bash
@@ -58,14 +60,16 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
 
 #### Option 1: Standalone Executable (Recommended)
 
-1. Download the latest `steam_beautifier` and `steam_beautifier_config` executables from the [Releases](#) section.
-2. Make them executable:
-   ```bash
-   chmod +x steam_beautifier steam_beautifier_config
-   ```
-3. Run `steam_beautifier_config` to configure (first time setup). The settings window fits the screen of the Steam Deck. If you prefer questions in the terminal, run `steam_beautifier_config --cli`.
+1. Download `steam_beautifier_linux.tar.gz` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest).
+2. Extract it where the app should stay, for example in your home folder. On a Steam Deck, right-click the file in Desktop Mode and choose "Extract". This creates the folder `SteamBeautifier`.
+3. Run `steam_beautifier_config` in that folder to configure (first time setup). The settings window fits the screen of the Steam Deck. If you prefer questions in the terminal, run `steam_beautifier_config --cli`.
 4. Run `steam_beautifier` to sync and launch Steam.
-5. Optional: to start it with your device, download `install_steambeautifier_linux.sh` to the same folder and run `bash install_steambeautifier_linux.sh`.
+5. Optional: run `bash install_steambeautifier_linux.sh` in that folder. It adds *Steam Beautifier* and its settings to the app menu, and starts it with your device.
+   - `bash install_steambeautifier_linux.sh --no-autostart` only adds it to the app menu.
+   - `bash install_steambeautifier_linux.sh --uninstall` removes both again. Your settings and the folder stay.
+   - Run it again if you move the folder.
+
+The release also has `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` as single files. They are the same as in the package. If you download those, make them executable first: `chmod +x steam_beautifier steam_beautifier_config`.
 
 #### Option 2: Python Installation
 
@@ -109,11 +113,14 @@ If you want to build the executable yourself, follow these steps:
 3.  **Build Executable**:
     From the project root directory:
     ```powershell
-    pyinstaller --noconfirm --onefile --name "steam_beautifier" --icon "assets/steam_beautifier.ico" --add-data "config_schema.json;." --add-data "assets;assets"  "src/main.py"
-    pyinstaller --noconfirm --onefile --name "steam_beautifier_config" --icon "assets/steam_beautifier_config.ico" --add-data "config_schema.json;." --add-data "assets;assets"  "src/configure.py"
+    python packaging/windows/version_info.py build/version_info
+    pyinstaller --noconfirm --onefile --name "steam_beautifier" --icon "assets/steam_beautifier.ico" --version-file "build/version_info/steam_beautifier.txt" --add-data "config_schema.json;." --add-data "assets;assets"  "src/main.py"
+    pyinstaller --noconfirm --onefile --name "steam_beautifier_config" --icon "assets/steam_beautifier_config.ico" --version-file "build/version_info/steam_beautifier_config.txt" --add-data "config_schema.json;." --add-data "assets;assets"  "src/configure.py"
     ```
+    The first command writes what Windows shows in the properties of the two files.
 
 4.  **Create Installer**:
+    - Every release already has an installer, so you only need this for your own builds.
     - If the installed app should update itself, replace the two files in `dist` with the ones from the latest [release](https://github.com/cheex0r/SteamBeautifier/releases). Your own builds never update themselves.
     - Open `packaging/windows/steam_beautifier.iss` with Inno Setup Compiler.
     - Compile the script.
@@ -162,6 +169,7 @@ Turn on **Update Steam Beautifier automatically** in the configuration. Whenever
 - It updates `steam_beautifier` and, if it is in the same folder, `steam_beautifier_config`. Your settings stay as they are.
 - A download is only used if it matches the checksum that GitHub has for it and if it starts on your device. Otherwise the current version keeps running.
 - The folder must be writable without administrator rights. If the app is in `C:\Program Files`, uninstall it and move it to a folder of your own. On Windows, the drive also has to use NTFS, not exFAT or FAT32.
+- The Windows installer chooses such a folder. The list of installed apps in the Windows settings keeps showing the version that you installed, also after updates.
 - It waits until no other window of the app or its settings is open.
 - A version that doesn't start on your device, or can't be installed, is tried again after a few days.
 - This only works with the executables from a release. If you run the source code, use `git pull`. Executables that you build yourself don't update.
