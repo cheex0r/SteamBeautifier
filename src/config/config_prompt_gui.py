@@ -1,4 +1,5 @@
 """The settings window: a sidebar with one page for each topic."""
+import contextlib
 import json
 import os
 import queue
@@ -13,7 +14,7 @@ import customtkinter as ctk
 
 from cloud.dropbox_token_setup import DropboxTokenSetup
 from config import connection_checks
-from config.gui_icons import make_icon, make_logo
+from config.gui_icons import get_asset_path, load_logo, make_icon
 from steam.steam_id import parse_steam_ids
 
 BACKGROUND = '#12161C'
@@ -116,6 +117,7 @@ class ConfigPromptGui:
         self.can_run = can_run
         self.root.title("Steam Beautifier Settings")
         self.root.configure(fg_color=BACKGROUND)
+        self._set_window_icon()
 
         self.config = {}  # A tkinter variable for each setting of the schema
         self.widgets = {}  # The switch or the text field of each setting
@@ -158,6 +160,15 @@ class ConfigPromptGui:
         self._place_window()
 
 
+    def _set_window_icon(self):
+        with contextlib.suppress(tk.TclError, OSError):  # The settings also work without it
+            if IS_WINDOWS:
+                self.root.iconbitmap(get_asset_path('steam_beautifier_config.ico'))
+            else:
+                self._window_icon = tk.PhotoImage(master=self.root, file=get_asset_path('steam_beautifier_config.png'))
+                self.root.iconphoto(True, self._window_icon)
+
+
     # Building blocks
 
     def _create_variables(self):
@@ -197,8 +208,9 @@ class ConfigPromptGui:
 
         brand = ctk.CTkFrame(sidebar, fg_color='transparent')
         brand.pack(fill='x', padx=20, pady=(20, 16))
-        logo = ctk.CTkImage(make_logo(ACCENT, ON_ACCENT), size=(28, 28))
-        ctk.CTkLabel(brand, text='', image=logo, width=28).pack(side='left', padx=(0, 10))
+        with contextlib.suppress(tk.TclError, OSError):
+            logo = ctk.CTkImage(load_logo(), size=(28, 28))
+            ctk.CTkLabel(brand, text='', image=logo, width=28).pack(side='left', padx=(0, 10))
         ctk.CTkLabel(brand, text="Steam Beautifier", font=self.fonts['brand'], text_color=TEXT).pack(side='left')
 
         for page, title in PAGES:

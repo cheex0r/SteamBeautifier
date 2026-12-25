@@ -113,7 +113,9 @@ jobs:
       - name: Build Windows executables
         run: |
           pyinstaller --onefile --name "steam_beautifier" `
+            --icon "assets/steam_beautifier.ico" `
             --add-data "config_schema.json;." `
+            --add-data "assets;assets" `
             --hidden-import "cryptography" `
             --hidden-import "dropbox" `
             --hidden-import "PIL" `
@@ -126,7 +128,9 @@ jobs:
             src/main.py
             
           pyinstaller --onefile --name "steam_beautifier_config" `
+            --icon "assets/steam_beautifier_config.ico" `
             --add-data "config_schema.json;." `
+            --add-data "assets;assets" `
             --hidden-import "cryptography" `
             --hidden-import "dropbox" `
             --hidden-import "PIL" `
