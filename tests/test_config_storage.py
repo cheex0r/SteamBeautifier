@@ -70,6 +70,15 @@ class TestConfigStorage(ConfigStorageTestCase):
         # The prompts left out the Dropbox sign-in, so it must not come back
         self.assertEqual(self.manager.load_or_create_preferences(), {'launch': False, 'nextcloud_base_folder': 'Mine'})
 
+    def test_damaged_file_is_explained_where_it_can_be_seen(self):
+        # The settings app hides its console, and would only show empty settings
+        with open(self.path, 'w') as f:
+            f.write('{"steam_id": ')
+        with patch('console_window.show') as show_console, patch('builtins.print') as say:
+            self.assertIsNone(self.manager.load_or_create_preferences())
+        show_console.assert_called_once()
+        self.assertIn('Error decoding JSON', say.call_args.args[0])
+
     def test_unreadable_secret_is_not_erased_from_disk(self):
         self.write_raw({'steam_api_key': 'fernet:damaged', 'nextcloud_password': 'plain'})
         before = self.read_raw()

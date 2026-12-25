@@ -2,6 +2,7 @@ import os
 import json
 import sys
 
+import console_window
 from config.config_prompt_cli import ConfigPromptCli
 from filemanagers.file_manager_base import FileManagerBase
 
@@ -68,11 +69,13 @@ class ConfigFileManager(FileManagerBase):
             import tkinter as tk
             from config import config_prompt_gui
         except ImportError:
+            console_window.show()
             print("\ntkinter or customtkinter is not installed. Switching to CLI mode")
             return None
         try:
             return config_prompt_gui.create_root()
         except tk.TclError as e:
+            console_window.show()
             print(f"\nCould not open a window ({e}). Switching to CLI mode")
             return None
 

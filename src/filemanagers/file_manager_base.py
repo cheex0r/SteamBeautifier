@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 
+import console_window
 from config.encryption_manager import EncryptionManager, decrypt_legacy
 
 
@@ -38,9 +39,11 @@ class FileManagerBase:
             with open(file_path, 'r') as f:
                 data = json.load(f)
         except json.JSONDecodeError as e:
+            console_window.show()  # The settings app hides it, and would show empty settings without a reason
             print(f"Error decoding JSON from file: {e}")
             return None
         except IOError as e:
+            console_window.show()
             print(f"Error reading file: {e}")
             return None
         if data is None:
@@ -70,6 +73,7 @@ class FileManagerBase:
                     if legacy_salt and field in legacy_fields:
                         data[field] = decrypt_legacy(value, legacy_salt)
             except Exception as e:
+                console_window.show()
                 print(f"Could not decrypt '{field}' ({type(e).__name__}). Please enter it again in the configuration.")
                 data[field] = None
                 failed = True
@@ -79,6 +83,7 @@ class FileManagerBase:
             try:
                 self.save_file(data)
             except Exception as e:
+                console_window.show()
                 print(f"Could not encrypt the saved configuration: {e}")
 
 

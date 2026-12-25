@@ -130,6 +130,7 @@ jobs:
             src/main.py
             
           pyinstaller --onefile --name "steam_beautifier_config" `
+            --hide-console "hide-early" `
             --icon "assets/steam_beautifier_config.ico" `
             --version-file "build/version_info/steam_beautifier_config.txt" `
             --add-data "config_schema.json;." `
