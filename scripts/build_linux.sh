@@ -28,6 +28,7 @@ rm -rf src/*.spec
 echo "Building steam_beautifier..."
 pyinstaller --onefile --name "steam_beautifier" \
   --add-data "config_schema.json:." \
+  --add-data "assets:assets" \
   --hidden-import "cryptography" \
   --hidden-import "dropbox" \
   --hidden-import "PIL" \
@@ -40,6 +41,7 @@ pyinstaller --onefile --name "steam_beautifier" \
 echo "Building steam_beautifier_config..."
 pyinstaller --onefile --name "steam_beautifier_config" \
   --add-data "config_schema.json:." \
+  --add-data "assets:assets" \
   --hidden-import "cryptography" \
   --hidden-import "dropbox" \
   --hidden-import "PIL" \

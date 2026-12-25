@@ -1,4 +1,7 @@
-"""Draws the icons of the settings window, so that the app needs no image files."""
+"""The icons of the settings window. The line icons are drawn here, the app icon comes from the assets folder."""
+import os
+import sys
+
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 GRID = 24  # The icons are designed on a grid of 24 x 24
@@ -15,14 +18,16 @@ def make_icon(name, color):
     return icon
 
 
-def make_logo(color, block_color):
-    size = 28 * SCALE
-    logo = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(logo)
-    draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=7 * SCALE, fill=color)
-    for box in ((7, 7, 13, 16), (15, 7, 21, 12), (15, 14, 21, 21), (7, 18, 13, 21)):
-        draw.rectangle(_scale(box), fill=block_color)
-    return logo
+def get_asset_path(name):
+    # The packaged app unpacks its files to a temporary folder
+    folder = getattr(sys, '_MEIPASS', None) or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+    return os.path.join(folder, 'assets', name)
+
+
+def load_logo():
+    """Returns the app icon in its version for small sizes."""
+    with Image.open(get_asset_path('logo.png')) as logo:
+        return logo.convert('RGBA')
 
 
 def _scale(points):

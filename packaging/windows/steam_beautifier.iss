@@ -13,6 +13,7 @@ DefaultDirName={autopf}\Steam Beautifier
 DefaultGroupName=Steam Beautifier
 OutputDir=Output
 OutputBaseFilename=Setup_SteamBeautifier
+SetupIconFile=..\..\assets\steam_beautifier.ico
 Compression=lzma
 SolidCompression=yes
 UninstallDisplayIcon={app}\steam_beautifier.exe
