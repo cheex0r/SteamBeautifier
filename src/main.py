@@ -9,7 +9,7 @@ import traceback
 import requests
 
 import updater
-from banner import create_banner
+from banner_progress import BannerProgress
 from filemanagers.config_file_manager import ConfigFileManager
 from config.start_on_boot_manager import start_on_boot
 from steam.launch_steam import launch_steam
@@ -67,10 +67,9 @@ def main():
 
 
 def _run():
-    console.print(create_banner(console, _get_version()))
     check_again = False
     
-    with _create_progress() as progress:
+    with BannerProgress(*_get_progress_columns(), console=console, version=_get_version()) as progress:
         
         setup_task = progress.add_task("[green]Loading configuration...", total=None)
         
@@ -95,6 +94,7 @@ def _run():
                 release = _install_update(progress, is_quick=True)
                 if release:
                     progress.update(setup_task, visible=False)
+                    progress.show_update(release['tag_name'])
                     progress.stop()
                     sys.exit(updater.restart(release))
             except requests.RequestException:
@@ -107,6 +107,7 @@ def _run():
                 sys.exit(1)
             except updater.UpdateError as e:
                 # The previous version is back, so go on with it
+                progress.undo_update()
                 progress.console.print(f"[yellow]Could not update: {escape(str(e))}[/yellow]")
                 progress.update(setup_task, visible=True)
                 progress.start()
@@ -129,6 +130,7 @@ def _run():
             progress.update(launch_task, total=100, completed=100)
         
         progress.update(setup_task, total=100, completed=100, visible=False)
+        progress.finish_banner()  # Not earlier: this can take a second, and Steam shouldn't wait for it
 
         steam_path = get_steam_path()
         if not steam_path:
@@ -173,7 +175,10 @@ def _update_at_the_end():
     """Do nothing after this, see updater.install_update."""
     try:
         with _create_progress() as progress:
-            _install_update(progress)
+            release = _install_update(progress)
+            if release:
+                # Only plain characters: where the output can't show a symbol, this would fail after the update
+                progress.console.print(f"[green]Updated to {escape(release['tag_name'])}[/green]")
     except requests.RequestException as e:
         console.print(f"[yellow]Could not check for updates ({type(e).__name__}). Trying again next time.[/yellow]")
 
@@ -188,13 +193,16 @@ def _get_version():
 
 
 def _create_progress():
-    return Progress(
+    return Progress(*_get_progress_columns(), console=console)
+
+
+def _get_progress_columns():
+    return (
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         BarColumn(),
         TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
         TimeRemainingColumn(),
-        console=console
     )
 
 
@@ -236,8 +244,6 @@ def _install_update(progress, is_quick=False):
         progress.update(task, description=f"[green]Updating to {escape(release['tag_name'])}...")
         updater.install_update(release, lambda completed, total: progress.update(task, completed=completed, total=total),
                                DOWNLOAD_LIMIT if is_quick else math.inf)
-        # Only plain characters: where the output can't show a symbol, this would fail after the update
-        progress.console.print(f"[green]Updated to {escape(release['tag_name'])}[/green]")
         return release
     except requests.RequestException:
         raise

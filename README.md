@@ -168,6 +168,7 @@ After completing this initial configuration, *Steam Beautifier* will save your s
 
 Turn on **Update Steam Beautifier automatically** in the configuration. Whenever *Steam Beautifier* runs, it then looks for a newer [release](https://github.com/cheex0r/SteamBeautifier/releases), installs it and continues with the new version. If there is no network yet, or if the download takes too long, it tries again when it is done, and uses the new version the next time.
 
+- In terminals with many colors, the banner of the old version turns gray after an update, and an arrow points to the one of the new version.
 - It updates `steam_beautifier` and, if it is in the same folder, `steam_beautifier_config`. Your settings stay as they are.
 - A download is only used if it matches the checksum that GitHub has for it and if it starts on your device. Otherwise the current version keeps running.
 - The folder must be writable without administrator rights. If the app is in `C:\Program Files`, run the latest installer, which moves it to a folder of your own. On Windows, the drive also has to use NTFS, not exFAT or FAT32.
