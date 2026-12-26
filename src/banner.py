@@ -95,9 +95,9 @@ PLAIN_NAME = r"""
 
 def create_banner(console, version):
     """Leaves out what doesn't fit into the window."""
-    if console.color_system and not console.no_color and _can_show(console, '▀▄█'):
+    if console.color_system and not console.no_color and can_show_blocks(console):
         has_gradients = console.color_system not in ('standard', 'windows')
-        icon, name = _draw(ICON, has_gradients), _draw(NAME, has_gradients)
+        icon, name = draw(ICON, has_gradients), draw(NAME, has_gradients)
     else:
         icon, name = Text(PLAIN_ICON), Text(PLAIN_NAME)
     for text in (icon, name):
@@ -115,18 +115,19 @@ def create_banner(console, version):
         content = name
     else:
         content = Text("Steam Beautifier", style="bold")
-    return Panel(content, subtitle=version, border_style=BORDER_COLOR)
+    # Not wider than its content: when the window gets narrower, the terminal would wrap each line of a wide panel
+    return Panel(content, subtitle=version, border_style=BORDER_COLOR, expand=False)
 
 
-def _can_show(console, characters):
+def can_show_blocks(console):
     try:
-        characters.encode(console.encoding)
+        '▀▄█'.encode(console.encoding)
         return True
     except (UnicodeEncodeError, LookupError):
         return False
 
 
-def _draw(picture, has_gradients):
+def draw(picture, has_gradients=True, colors=COLORS):
     """Returns the picture as text, with two of its rows in each line."""
     text = Text()
     height = len(picture) if has_gradients else None
@@ -137,20 +138,20 @@ def _draw(picture, has_gradients):
             if upper == lower == '.':
                 text.append(' ')
             elif upper == lower:
-                text.append('█', Style(color=_get_color(upper, y, height)))
+                text.append('█', Style(color=_get_color(colors[upper], y, height)))
             elif upper == '.':
-                text.append('▄', Style(color=_get_color(lower, y + 1, height)))
+                text.append('▄', Style(color=_get_color(colors[lower], y + 1, height)))
             elif lower == '.':
-                text.append('▀', Style(color=_get_color(upper, y, height)))
+                text.append('▀', Style(color=_get_color(colors[upper], y, height)))
             else:
-                text.append('▀', Style(color=_get_color(upper, y, height),
-                                       bgcolor=_get_color(lower, y + 1, height)))
+                text.append('▀', Style(color=_get_color(colors[upper], y, height),
+                                       bgcolor=_get_color(colors[lower], y + 1, height)))
     return text
 
 
-def _get_color(name, y, height):
+def _get_color(gradient, y, height):
     """Without a height, this is the color at the top."""
-    if not COLORS[name]:
+    if not gradient:
         return None
-    top, bottom = (Color.parse(color).triplet for color in COLORS[name])
+    top, bottom = (Color.parse(color).triplet for color in gradient)
     return Color.from_triplet(blend_rgb(top, bottom, y / (height - 1) if height else 0))

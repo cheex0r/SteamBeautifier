@@ -304,7 +304,7 @@ class TestMain(unittest.TestCase):
 
     def test_progress_display_is_stopped_during_setup(self):
         displays = []
-        progress_class = main.Progress
+        progress_class = main.BannerProgress
 
         def create(*args, **kwargs):
             displays.append(progress_class(*args, **kwargs))
@@ -314,7 +314,7 @@ class TestMain(unittest.TestCase):
             self.assertFalse(displays[0].live.is_started)
             return self.CONFIG
 
-        with patch.object(main, 'Progress', side_effect=create):
+        with patch.object(main, 'BannerProgress', side_effect=create):
             self.run_main(None, edit_preferences)
 
 
