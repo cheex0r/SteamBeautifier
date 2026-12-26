@@ -9,6 +9,7 @@ import traceback
 import requests
 
 import updater
+from banner import create_banner
 from filemanagers.config_file_manager import ConfigFileManager
 from config.start_on_boot_manager import start_on_boot
 from steam.launch_steam import launch_steam
@@ -31,28 +32,7 @@ from cloud.steam_grid_sync_manager import SteamGridSyncManager
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, TimeRemainingColumn
-from rich.panel import Panel
-from rich.text import Text
 from version import __version__
-
-HEADER = r"""
- ____    __                                                             
-/\  _`\ /\ \__                                                          
-\ \,\L\_\ \ ,_\    __     __      ___ ___                               
- \/_\__ \\ \ \/  /'__`\ /'__`\  /' __` __`\                             
-   /\ \L\ \ \ \_/\  __//\ \L\.\_/\ \/\ \/\ \                            
-   \ `\____\ \__\ \____\ \__/.\_\ \_\ \_\ \_\                           
-    \/_____/\/__/\/____/\/__/\/_/\/_/\/_/\/_/                           
-                                                                        
-                                                                        
- ____                              __           ___                     
-/\  _`\                           /\ \__  __  /'___\ __                 
-\ \ \L\ \     __     __     __  __\ \ ,_\/\_\/\ \__//\_\     __   _ __  
- \ \  _ <'  /'__`\ /'__`\  /\ \/\ \\ \ \/\/\ \ \ ,__\/\ \  /'__`\/\`'__\
-  \ \ \L\ \/\  __//\ \L\.\_\ \ \_\ \\ \ \_\ \ \ \ \_/\ \ \/\  __/\ \ \/ 
-   \ \____/\ \____\ \__/.\_\\ \____/ \ \__\\ \_\ \_\  \ \_\ \____\\ \_\ 
-    \/___/  \/____/\/__/\/_/ \/___/   \/__/ \/_/\/_/   \/_/\/____/ \/_/                                                        
-"""
 
 # Steam starts after the first check for updates, so these are short (in seconds). The end of the run has time for the rest
 QUICK_TIMEOUT = (3, 5)  # To connect and to answer
@@ -87,7 +67,7 @@ def main():
 
 
 def _run():
-    console.print(Panel(Text(HEADER, justify="left", style="bold cyan"), title="Welcome", subtitle=_get_version()))
+    console.print(create_banner(console, _get_version()))
     check_again = False
     
     with _create_progress() as progress:
