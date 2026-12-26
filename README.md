@@ -28,6 +28,8 @@ You can install and run Steam Beautifier in several ways, depending on your oper
    - Download `Setup_SteamBeautifier.exe` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest).
    - Run it and follow the on-screen instructions. It needs no administrator rights.
    - Once installed, launch *Steam Beautifier* or *Steam Beautifier Configuration* from the Start menu.
+   - To install a newer version, run its installer. You don't need to uninstall first, and your settings are kept. Versions up to 1.2.3 were installed for all users, so Windows asks for administrator rights once to remove them.
+   - When you uninstall it, you can choose whether to delete your settings too.
 
 2. **Using the Standalone Windows Executables**:
    - Download `steam_beautifier.exe` and `steam_beautifier_config.exe` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest) to the same folder.
@@ -168,7 +170,7 @@ Turn on **Update Steam Beautifier automatically** in the configuration. Whenever
 
 - It updates `steam_beautifier` and, if it is in the same folder, `steam_beautifier_config`. Your settings stay as they are.
 - A download is only used if it matches the checksum that GitHub has for it and if it starts on your device. Otherwise the current version keeps running.
-- The folder must be writable without administrator rights. If the app is in `C:\Program Files`, uninstall it and move it to a folder of your own. On Windows, the drive also has to use NTFS, not exFAT or FAT32.
+- The folder must be writable without administrator rights. If the app is in `C:\Program Files`, run the latest installer, which moves it to a folder of your own. On Windows, the drive also has to use NTFS, not exFAT or FAT32.
 - The Windows installer chooses such a folder. The list of installed apps in the Windows settings keeps showing the version that you installed, also after updates.
 - It waits until no other window of the app or its settings is open.
 - A version that doesn't start on your device, or can't be installed, is tried again after a few days.
