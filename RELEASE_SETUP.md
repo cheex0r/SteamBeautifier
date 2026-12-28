@@ -26,6 +26,7 @@ Tick "Pre-release" when you run the workflow. Devices don't install it automatic
 
 - `Setup_SteamBeautifier.exe`: the Windows installer, made by Inno Setup from `packaging/windows/steam_beautifier.iss`. Inno Setup is part of the Windows systems that GitHub runs the workflow on.
 - `steam_beautifier_linux.tar.gz`: both Linux executables, their icons and `install_steambeautifier_linux.sh`. `scripts/build_linux.sh` creates it.
+- `install_steambeautifier_linux.sh`: also downloads the package if the app isn't next to it. `scripts/prepare_linux_installer.sh` writes the version and the SHA-256 checksum of the package in it, so it only installs the package of its own release. The copies in the repository and in the package don't have these.
 - The executables as single files. The updater downloads these, and people can use them without installing.
 
 The workflow installs the installer and unpacks the package, and checks that the apps in them start.

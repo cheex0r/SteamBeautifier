@@ -60,7 +60,17 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
 
 ### Steam Deck / Linux
 
-#### Option 1: Standalone Executable (Recommended)
+#### Option 1: Installer
+
+This needs a release newer than 2.1.1: the installer of 2.1.1 and older can't download the app. If the latest release is 2.1.1, use option 2.
+
+1. Download `install_steambeautifier_linux.sh` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest).
+2. Run `bash install_steambeautifier_linux.sh` in the folder of the download. It downloads *Steam Beautifier* to `~/.local/share/SteamBeautifier`, adds it and its settings to the app menu, and starts it with your device. It needs no `sudo`. Add `--no-autostart` to only add it to the app menu.
+3. Open *Steam Beautifier Settings* in the app menu to configure (first time setup).
+
+To remove it from the app menu and from the start of your device, run `bash install_steambeautifier_linux.sh --uninstall`. Your settings and the app stay: delete `~/.local/share/SteamBeautifier` to remove the app too.
+
+#### Option 2: Standalone Executable (Recommended)
 
 1. Download `steam_beautifier_linux.tar.gz` from the [latest release](https://github.com/cheex0r/SteamBeautifier/releases/latest).
 2. Extract it where the app should stay, for example in your home folder. On a Steam Deck, right-click the file in Desktop Mode and choose "Extract". This creates the folder `SteamBeautifier`.
@@ -71,9 +81,9 @@ If you prefer to run *Steam Beautifier* directly as a Python app, make sure you 
    - `bash install_steambeautifier_linux.sh --uninstall` removes both again. Your settings and the folder stay.
    - Run it again if you move the folder.
 
-The release also has `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` as single files. They are the same as in the package. If you download those, make them executable first: `chmod +x steam_beautifier steam_beautifier_config`.
+The release also has `steam_beautifier` and `steam_beautifier_config` as single files. They are the same as in the package. If you download those, make them executable first: `chmod +x steam_beautifier steam_beautifier_config`.
 
-#### Option 2: Python Installation
+#### Option 3: Python Installation
 
 If you prefer to install via Python (3.11 or newer):
 

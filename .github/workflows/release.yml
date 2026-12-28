@@ -217,7 +217,6 @@ jobs:
             version=$("release/linux/$name" --version)
             [ "$version" = "${{ needs.version.outputs.version }}" ] || { echo "$name reports '$version'"; exit 1; }
           done
-          cp install_steambeautifier_linux.sh release/linux/
 
       # Unlike the single files, the package keeps the permission to run them, so this doesn't set it first
       - name: Check the package
@@ -232,6 +231,32 @@ jobs:
             icon=$(sed -n 's/^Icon=//p' "$RUNNER_TEMP/data/applications/$entry.desktop")
             [ -f "$icon" ] || { echo "$entry has no icon in the app menu"; exit 1; }
           done
+
+      # As a single file, it downloads the package of this release and accepts no other
+      - name: Prepare the installer
+        run: |
+          bash scripts/prepare_linux_installer.sh "${{ needs.version.outputs.version }}" \
+            release/linux/steam_beautifier_linux.tar.gz release/linux/install_steambeautifier_linux.sh
+
+      # In a folder of its own, because it would use the executables in release/linux instead of downloading the package.
+      # The release doesn't exist yet, so this curl returns the package that will be in it
+      - name: Check the installer
+        run: |
+          mkdir "$RUNNER_TEMP/tools" "$RUNNER_TEMP/installer"
+          cp release/linux/install_steambeautifier_linux.sh "$RUNNER_TEMP/installer/"
+          cat > "$RUNNER_TEMP/tools/curl" <<'EOF'
+          #!/bin/sh
+          while [ "$1" != --output ]; do shift; done
+          cp release/linux/steam_beautifier_linux.tar.gz "$2"
+          EOF
+          chmod +x "$RUNNER_TEMP/tools/curl"
+          PATH="$RUNNER_TEMP/tools:$PATH" XDG_DATA_HOME="$RUNNER_TEMP/downloaded" \
+            bash "$RUNNER_TEMP/installer/install_steambeautifier_linux.sh" --no-autostart
+          for name in steam_beautifier steam_beautifier_config; do
+            version=$("$RUNNER_TEMP/downloaded/SteamBeautifier/$name" --version)
+            [ "$version" = "${{ needs.version.outputs.version }}" ] || { echo "The installed $name reports '$version'"; exit 1; }
+          done
+          grep -qF "$RUNNER_TEMP/downloaded/SteamBeautifier/steam_beautifier" "$RUNNER_TEMP/downloaded/applications/steam-beautifier.desktop"
 
       - name: Upload Linux executables
         uses: actions/upload-artifact@v4
@@ -283,12 +308,15 @@ jobs:
           Without installing: download `steam_beautifier.exe` and `steam_beautifier_config.exe` to the same folder, and run `steam_beautifier.exe`.
 
           #### Steam Deck / Linux
+          Download `install_steambeautifier_linux.sh` and run `bash install_steambeautifier_linux.sh` in that folder. It downloads Steam Beautifier to `~/.local/share/SteamBeautifier`, adds it and its settings to the app menu, and starts it with your device. Then open Steam Beautifier Settings in the app menu.
+
+          Without the installer:
           1. Download `steam_beautifier_linux.tar.gz` and extract it where the app should stay, for example in your home folder
           2. Run `steam_beautifier_config` in the `SteamBeautifier` folder to configure
           3. Run `steam_beautifier` to sync and launch Steam
           4. Optional: run `bash install_steambeautifier_linux.sh` to add it to the app menu and to start it with your device
 
-          The files `steam_beautifier`, `steam_beautifier_config` and `install_steambeautifier_linux.sh` are the same as in the package. Automatic updates download them.
+          The files `steam_beautifier` and `steam_beautifier_config` are the same as in the package. Automatic updates download them.
           EOF
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Release v$VERSION" "$KIND" \
             --notes-file notes.md --generate-notes \
