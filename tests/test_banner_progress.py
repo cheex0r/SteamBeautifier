@@ -198,7 +198,8 @@ class TestStart(unittest.TestCase):
             manager.return_value.load_or_create_preferences.return_value = self.CONFIG
             main._run()
         self.assertLess(times[0], banner_progress.SHINE_TIME / 2)
-        self.assertGreater(time.monotonic() - start, banner_progress.SHINE_TIME)
+        # The clock of Python 3.12 on Windows only changes every 16 ms, so the time may look a little shorter
+        self.assertGreater(time.monotonic() - start, banner_progress.SHINE_TIME - 0.05)
         screen = show_screen(console.file.getvalue())
         self.assertTrue(screen[0].startswith('╭'))
         self.assertIn("section removed", screen[len(banner.ICON) // 2 + 2])
